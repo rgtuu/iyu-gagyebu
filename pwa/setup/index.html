@@ -16,21 +16,26 @@
 
   <h2>1. 서버 올리기</h2>
   <ol>
-    <li>아래 <b>서버 코드 복사</b>를 누릅니다.
-      <div class="copy"><button id="copy-code" class="btn primary" disabled>서버 코드 복사</button><span id="code-msg" class="muted" aria-live="polite">불러오는 중…</span></div></li>
     <li>사파리 새 탭에서 <code>script.google.com</code>을 엽니다. 주소창의 <b>가가</b>(또는 페이지 메뉴)에서 <b>데스크탑 웹사이트 요청</b>을 누릅니다.</li>
     <li><b>새 프로젝트</b>를 누릅니다. 위쪽 「제목 없는 프로젝트」를 눌러 <b>이유 가계부</b>로 바꿉니다.</li>
-    <li>편집기 글자를 길게 눌러 <b>전체 선택</b> 후 <b>붙여넣기</b>합니다. 저장 아이콘(디스크)을 누릅니다.</li>
-    <li>왼쪽 톱니바퀴 <b>프로젝트 설정</b>에서 <b>편집기에서 appsscript.json 매니페스트 파일 표시</b>를 켭니다.
-      <div class="copy"><button id="copy-manifest" class="btn" disabled>설정 파일 복사</button><span id="manifest-msg" class="muted" aria-live="polite"></span></div>
-      왼쪽 <b>편집기</b>(&lt;&gt;)로 돌아가 <code>appsscript.json</code>을 열고, 4번처럼 전체 선택 후 붙여넣고 저장합니다.</li>
-    <li><code>Code.gs</code>를 다시 열고, 위쪽 함수 목록에서 <b>setupAll</b>을 고른 뒤 <b>실행</b>을 누릅니다.</li>
-    <li>권한 창이 뜨면 <b>권한 검토</b> &gt; 내 계정 &gt; <b>고급</b> &gt; <b>이유 가계부(으)로 이동</b> &gt; <b>허용</b>입니다. 내가 만든 스크립트라 「확인되지 않은 앱」 경고가 뜨는 것이 정상입니다. 요청하는 권한은 시트 만들고 고치기, 지메일 읽기(읽기만), 트리거 실행 세 가지입니다.</li>
+    <li><b>설정 파일을 먼저 넣습니다.</b> 왼쪽 톱니바퀴 <b>프로젝트 설정</b>에서 <b>편집기에서 appsscript.json 매니페스트 파일 표시</b>를 켭니다. 이 페이지로 와서 아래 버튼을 누릅니다.
+      <div class="copy"><button id="copy-manifest" class="btn primary" disabled>① 설정 파일 복사</button><span id="manifest-msg" class="muted" aria-live="polite"></span></div>
+      왼쪽 <b>편집기</b>(&lt;&gt;)로 돌아가 <code>appsscript.json</code>을 엽니다. 글자를 길게 눌러 <b>전체 선택</b> 후 <b>붙여넣기</b>하고 저장 아이콘(디스크)을 누릅니다. 이걸 빼먹으면 지메일 전체 권한을 묻게 됩니다.</li>
+    <li>이 페이지로 와서 아래 버튼을 누릅니다.
+      <div class="copy"><button id="copy-code" class="btn primary" disabled>② 서버 코드 복사</button><span id="code-msg" class="muted" aria-live="polite">불러오는 중…</span></div>
+      편집기에서 <code>Code.gs</code>를 열고 같은 방법으로 전체 선택, 붙여넣기, 저장합니다.</li>
+    <li>위쪽 함수 목록에서 <b>setupAll</b>을 고른 뒤 <b>실행</b>을 누릅니다.</li>
+    <li>권한 창이 뜨면 <b>권한 검토</b> &gt; 내 계정 &gt; <b>고급</b> &gt; <b>이유 가계부(으)로 이동</b>입니다. 내가 만든 스크립트라 「확인되지 않은 앱」 경고가 뜨는 것이 정상입니다.
+      <div class="warn">
+        <b>허용 전에 지메일 줄을 확인합니다.</b><br>
+        맞는 화면: Gmail 줄이 <b>「이메일 메시지 및 설정 보기」</b>처럼 보기만 하는 권한입니다. 스프레드시트 권한과 「부재중에 이 애플리케이션을 실행하도록 허용」도 함께 나오는 게 정상입니다.<br>
+        틀린 화면: <b>「Gmail에서 모든 이메일 확인, 작성, 전송, 영구 삭제」</b>가 보이면 허용하지 말고 닫습니다. 3번 설정 파일이 저장되지 않은 것이니 3번부터 다시 합니다.
+      </div></li>
     <li>실행 로그에 <b>준비 끝</b>이 나오면 됩니다. 구글 드라이브에 「이유 가계부 DB」 시트가 생깁니다.</li>
     <li>오른쪽 위 <b>배포</b> &gt; <b>새 배포</b> &gt; 톱니바퀴 &gt; <b>웹 앱</b>. 실행 주체 <b>나</b>, 액세스 권한 <b>모든 사용자</b>로 두고 <b>배포</b>합니다. 나오는 <b>웹 앱 URL</b>을 복사합니다.</li>
     <li><a href="../#/settings">가계부 설정</a>을 열어 <b>저장소 주소</b>에 붙여넣습니다.</li>
     <li>Apps Script의 <b>프로젝트 설정</b> 맨 아래 <b>스크립트 속성</b>에서 <code>WRITE_TOKEN</code> 값을 복사해 가계부 설정의 <b>쓰기 토큰</b>에 붙여넣고 <b>연결 점검</b>을 누릅니다. 「연결됐어요」가 나오면 끝입니다. 토큰은 채팅에 붙여넣지 않습니다.</li>
-    <li>홈 화면에 추가한 가계부 앱에서도 10, 11번을 한 번 더 합니다 (사파리와 저장 공간이 따로입니다).</li>
+    <li>홈 화면에 추가한 가계부 앱에서도 9, 10번을 한 번 더 합니다 (사파리와 저장 공간이 따로입니다).</li>
   </ol>
   <p class="muted">쿠팡 주문 메일은 서버가 10분마다 지메일에서 직접 읽어 기록합니다. 따로 할 일은 없습니다.</p>
 
