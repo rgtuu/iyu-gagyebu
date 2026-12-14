@@ -9,6 +9,7 @@ import {
 import { call, getConfig, setConfig, isConfigured } from './api.js';
 import { queueStore } from './queue.js';
 import { loadSavedFont, saveFontFile, removeFont, hasFont } from './font.js';
+import { brandFor } from './brands.js';
 
 const KEY_CATS = 'gb.categories';
 const DEFAULT_CATS = [
@@ -58,6 +59,24 @@ function txIcon(t) {
   if (t.source === 'HANA_BANK') return 'bank';
   if (t.source === 'MANUAL') return 'pencil';
   return 'card';
+}
+
+// 가게 앱 아이콘을 못 불러온 가게는 이번 실행 동안 다시 시도하지 않는다.
+const brandFailed = new Set();
+
+/** 목록 왼쪽 동그라미: 아는 가게면 그 앱 아이콘, 아니면 이모지. 아이콘을 못 불러오면 이모지로 바꾼다. */
+function txAvatar(t) {
+  const b = brandFor(t);
+  const fallback = () => h('span', { class: 'tx-ic' }, emoji(txIcon(t)));
+  if (!b || brandFailed.has(b.id)) return fallback();
+  const box = h('span', { class: 'tx-ic brand' });
+  box.append(h('img', {
+    class: 'brand-ic', alt: '', 'aria-hidden': 'true', loading: 'lazy', decoding: 'async',
+    referrerPolicy: 'no-referrer', draggable: false,
+    onerror: () => { brandFailed.add(b.id); box.replaceWith(fallback()); },
+    src: b.url,
+  }));
+  return box;
 }
 
 const QUICK_ICON = { 담배: 'cigarette', 커피: 'coffee' };
@@ -238,7 +257,7 @@ function txRow(t, now, failed) {
     class: 'tx' + (failed ? ' failed' : '') + (t._queued ? ' queued' : ''),
     onclick: () => (local ? toast('아직 보내는 중이라 고칠 수 없어요') : go(`#/r/${t.id}`)),
   },
-  h('span', { class: 'tx-ic' }, emoji(txIcon(t))),
+  txAvatar(t),
   h('span', { class: 'tx-main' }, reason, h('span', { class: 'sub', text: sub })),
   h('span', { class: 'tx-side' },
     h('span', { class: 'amt' + (t.kind === 'DEPOSIT' || t.kind === 'REFUND' ? ' plus' : ''), text: failed ? '₩?' : won(Math.abs(t.amount)) }),

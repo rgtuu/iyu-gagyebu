@@ -2,11 +2,11 @@
 // 저장소 API 응답은 저장하지 않는다 (기록의 원본은 언제나 서버).
 // 파일을 고치면 VERSION을 올린다.
 
-const VERSION = 'v13';
+const VERSION = 'v14';
 const CACHE = 'iyu-gagyebu-' + VERSION;
 const FILES = [
   './', './index.html', './app.css', './manifest.webmanifest',
-  './js/app.js', './js/api.js', './js/queue.js', './js/logic.js', './js/format.js', './js/font.js',
+  './js/app.js', './js/api.js', './js/queue.js', './js/logic.js', './js/format.js', './js/font.js', './js/brands.js',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
   './fonts/PretendardVariable.woff2',
   './img/won-mark.png', './img/emoji/bank.png', './img/emoji/card.png', './img/emoji/cigarette.png', './img/emoji/coffee.png', './img/emoji/gear.png', './img/emoji/memo.png', './img/emoji/moneybag.png', './img/emoji/package.png', './img/emoji/pencil.png',
