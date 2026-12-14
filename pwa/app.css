@@ -75,7 +75,8 @@ button { cursor: pointer; touch-action: manipulation; user-select: none; -webkit
 .tb-side { justify-self: start; min-width: 44px; }
 .topbar > :last-child { justify-self: end; }
 .topbar.home { display: flex; justify-content: space-between; padding: 0; }
-.home-mark { position: relative; top: -3px; margin: 0 0 0 12px; line-height: 0; }
+/* .topbar h1 의 margin: 0 보다 우선하도록 .topbar 를 붙인다. 오늘 글자 위 가운데. */
+.topbar .home-mark { position: relative; top: -3px; margin: 0 0 0 14px; line-height: 0; }
 .won-mark { display: block; width: auto; height: 34px; pointer-events: none; -webkit-user-drag: none; }
 .gear-btn {
   display: grid; place-items: center; width: 44px; height: 44px; margin-right: -6px;
