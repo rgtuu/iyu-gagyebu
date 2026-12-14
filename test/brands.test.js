@@ -25,6 +25,31 @@ test('쿠팡이츠는 쿠팡보다 먼저, 쿠팡 주문은 출처만으로도 �
   assert.equal(id('', 'COUPANG'), 'coupang');
 });
 
+test('마트, 패스트푸드, 쇼핑, 구독도 고른다', () => {
+  const cases = {
+    '이마트24 역삼점': 'emart24', '이마트 성수점': 'emart', '홈플러스 강서점': 'homeplus',
+    '롯데마트 서울역점': 'lottemart', '코스트코 양재': 'costco', '다이소 강남역점': 'daiso',
+    '올리브영 강남본점': 'oliveyoung', '맥도날드 역삼DT': 'mcdonalds', '버거킹 선릉': 'burgerking',
+    '맘스터치 역삼': 'momstouch', 'KFC 강남': 'kfc', '써브웨이 역삼': 'subway',
+    '파리바게뜨 역삼': 'parisbaguette', '뚜레쥬르 선릉': 'touslesjours', '배스킨라빈스 강남': 'baskin',
+    '마켓컬리': 'kurly', '컬리': 'kurly', '무신사': 'musinsa', '11번가': '11st', 'G마켓': 'gmarket',
+    '요기요': 'yogiyo', '카카오페이': 'kakaopay', '네이버페이': 'naverpay', '카카오T 택시': 'kakaot',
+    '코레일': 'korail', '넷플릭스': 'netflix', 'YouTube Premium': 'youtube',
+    'CLAUDE.AI SUBSCRIPTION': 'claude', '클로드': 'claude', 'ANTHROPIC': 'claude', '앤트로픽': 'claude',
+  };
+  for (const [m, want] of Object.entries(cases)) assert.equal(id(m), want, m);
+});
+
+test('비슷한 이름끼리 섞이지 않는다', () => {
+  assert.equal(id('카카오T'), 'kakaot');
+  assert.equal(id('카카오페이'), 'kakaopay');
+  assert.equal(id('카카오톡 선물하기'), null);
+  assert.equal(id('이마트24'), 'emart24');
+  assert.equal(id('브로컬리 샐러드'), null);
+  assert.equal(id('1100원'), null);
+  assert.equal(id('카카오페이 스타벅스'), 'starbucks');
+});
+
 test('헷갈리는 이름은 고르지 않는다', () => {
   assert.equal(id('이삭토스트 역삼점'), null);
   assert.equal(id('메가박스 코엑스'), null);
