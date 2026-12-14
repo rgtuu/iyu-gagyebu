@@ -2,7 +2,7 @@
 // 저장소 API 응답은 저장하지 않는다 (기록의 원본은 언제나 서버).
 // 파일을 고치면 VERSION을 올린다.
 
-const VERSION = 'v11';
+const VERSION = 'v12';
 const CACHE = 'iyu-gagyebu-' + VERSION;
 const FILES = [
   './', './index.html', './app.css', './manifest.webmanifest',
