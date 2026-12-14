@@ -1,0 +1,396 @@
+/**
+ * API 동작.
+ * 저장소는 ctx.repo로 받는다 (Apps Script는 시트, 테스트는 메모리). 저장소가 할 일:
+ *   findTransactionById(id), findTransactionByDedupeKey(key), findRawSignalByHash(hash),
+ *   insertTransaction(tx), updateTransaction(tx), insertRawSignal(row),
+ *   allTransactions(), listCategories()
+ * ctx: { repo, tokens: { write, read }, kv, now(), lock(fn)? }
+ * 응답은 언제나 JSON 객체다. 실패하면 { ok: false, error: 코드 }.
+ * 사용자 글자(원문, 이유, 가맹점)는 데이터로만 다루고 해석하지 않는다.
+ */
+
+var MAX_BODY_CHARS_ = 60000;
+var MAX_RAW_CHARS_ = 50000;
+var RAW_KEEP_DAYS_ = 7;
+var LIST_RECENT_ = 30;
+var LIST_CAP_ = 200;
+var SYNC_PAGE_ = 200;
+var SOURCE_HINTS_ = ['hana_bank', 'coupang_email'];
+
+function actions_() {
+  return {
+    ingest: { need: 'write', run: actionIngest_ },
+    create: { need: 'write', run: actionCreate_ },
+    update: { need: 'write', run: actionUpdate_ },
+    'delete': { need: 'write', run: actionDelete_ },
+    list: { need: 'read', run: actionList_ },
+    get: { need: 'read', run: actionGet_ },
+    categories: { need: 'read', run: actionCategories_ }
+  };
+}
+
+function runLocked_(ctx, fn) {
+  return ctx.lock ? ctx.lock(fn) : fn();
+}
+
+/** POST 본문(글자)을 받아 응답 객체를 돌려준다. */
+function handlePost_(bodyText, ctx) {
+  return runLocked_(ctx, function () {
+    if (typeof bodyText !== 'string' || bodyText.length === 0 || bodyText.length > MAX_BODY_CHARS_) {
+      return fail_('bad_request');
+    }
+    var req;
+    try { req = JSON.parse(bodyText); } catch (e) { return fail_('bad_json'); }
+    if (!req || typeof req !== 'object' || Array.isArray(req)) return fail_('bad_request');
+
+    var all = actions_();
+    var spec = Object.prototype.hasOwnProperty.call(all, req.action) ? all[req.action] : null;
+    var auth = authorize_(req.token, spec ? spec.need : 'write', ctx);
+    if (!auth.ok) return auth;
+    if (!spec) return fail_('unknown_action');
+    return spec.run(req, ctx);
+  });
+}
+
+/**
+ * GET: 읽기 토큰으로 변경분을 조회한다 (동기화용).
+ * ?token=읽기토큰&since=ISO시각&since_id=ID  또는  ?token=읽기토큰&what=categories
+ * 응답의 next_since, next_since_id를 다음 요청에 그대로 넘기면 빠짐없이 이어진다.
+ */
+function handleGet_(params, ctx) {
+  return runLocked_(ctx, function () {
+    params = params || {};
+    var auth = authorize_(params.token, 'read_only', ctx);
+    if (!auth.ok) return auth;
+    if (params.what === 'categories') return { ok: true, categories: sortedCategories_(ctx.repo) };
+
+    var sinceMs = 0;
+    var sinceId = params.since_id ? String(params.since_id) : '';
+    if (params.since) {
+      sinceMs = parseIsoMs_(String(params.since));
+      if (isNaN(sinceMs)) return fail_('bad_since');
+    }
+    var rows = ctx.repo.allTransactions().filter(function (t) {
+      var u = Date.parse(t.updated_at);
+      return u > sinceMs || (u === sinceMs && t.id > sinceId);
+    }).sort(function (a, b) {
+      return (Date.parse(a.updated_at) - Date.parse(b.updated_at)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    });
+    var page = rows.slice(0, SYNC_PAGE_);
+    var last = page[page.length - 1];
+    return {
+      ok: true,
+      transactions: page,
+      has_more: rows.length > page.length,
+      next_since: last ? last.updated_at : (params.since || null),
+      next_since_id: last ? last.id : sinceId
+    };
+  });
+}
+
+function detectSourceHint_(text) {
+  return /^\s*하나,/m.test(text) ? 'hana_bank' : 'coupang_email';
+}
+
+/** 문자나 메일 원문을 받아 기록을 만든다. 같은 원문은 몇 번 와도 기록이 하나다. */
+function actionIngest_(req, ctx) {
+  var raw = req.raw_text;
+  if (typeof raw !== 'string' || raw.trim() === '' || raw.length > MAX_RAW_CHARS_) return fail_('bad_raw_text');
+  var now = ctx.now();
+  var receivedMs = now;
+  if (req.received_at !== undefined && req.received_at !== null && req.received_at !== '') {
+    receivedMs = parseIsoMs_(req.received_at);
+    if (isNaN(receivedMs)) return fail_('bad_received_at');
+  }
+  var text = normalizeRaw_(raw);
+  var hint = req.source_hint ? String(req.source_hint).toLowerCase() : detectSourceHint_(text);
+  if (SOURCE_HINTS_.indexOf(hint) < 0) return fail_('unknown_source_hint');
+  var from = typeof req.from === 'string' ? req.from : '';
+  var subject = typeof req.subject === 'string' ? req.subject : '';
+  var rawHash = sha256Hex_([from, subject, text].join('\n'));
+  var repo = ctx.repo;
+
+  // 같은 원문: 7일 안이면 raw_signals로, 그 뒤에도 dedupe_key로 찾는다.
+  var seen = repo.findRawSignalByHash(rawHash);
+  var existing = seen && seen.transaction_id ? repo.findTransactionById(seen.transaction_id) : null;
+  if (!existing) existing = repo.findTransactionByDedupeKey('raw:' + rawHash);
+  if (existing) return ingestReply_(existing, { duplicate: true });
+
+  var parsed = hint === 'hana_bank'
+    ? parseHanaBank_(text, receivedMs)
+    : parseCoupangEmail_(text, { from: from, subject: subject }, receivedMs);
+  if (!parsed.recognized) return { ok: true, id: null, parsed_ok: false, ignored: true };
+
+  var dedupeKey = parsed.dedupe_key || ('raw:' + rawHash);
+  if (parsed.dedupe_key) {
+    var same = repo.findTransactionByDedupeKey(dedupeKey);
+    if (same) return ingestReply_(same, { duplicate: true });
+  }
+
+  var stamp = kstIso_(now, true);
+  var tx = {
+    id: ulid_(now),
+    occurred_at: parsed.occurred_at || kstIso_(receivedMs, false),
+    received_at: kstIso_(receivedMs, true),
+    amount: parsed.parsed_ok ? parsed.amount : 0,
+    amount_parsed: parsed.parsed_ok ? parsed.amount : null,
+    kind: parsed.kind,
+    source: parsed.source,
+    merchant: truncate_(parsed.merchant || '', MERCHANT_MAX_),
+    reason: '',
+    memo: truncate_(parsed.memo || '', MEMO_MAX_),
+    category_id: '',
+    status: '',
+    dedupe_key: dedupeKey,
+    related_id: '',
+    parser_version: parsed.parser_version,
+    pay_method: parsed.pay_method || '',
+    deleted: false,
+    created_at: stamp,
+    updated_at: stamp
+  };
+  tx.status = parsed.parsed_ok ? statusFor_(tx) : 'PARSE_FAILED';
+  repo.insertTransaction(tx);
+  repo.insertRawSignal({
+    id: ulid_(now),
+    transaction_id: tx.id,
+    source_hint: hint,
+    raw_masked: parsed.raw_masked,
+    raw_hash: rawHash,
+    received_at: tx.received_at,
+    expires_at: kstIso_(now + RAW_KEEP_DAYS_ * DAY_MS_, true)
+  });
+  return ingestReply_(tx, { topup_candidate: parsed.topup_candidate });
+}
+
+function ingestReply_(tx, extra) {
+  var r = {
+    ok: true,
+    id: tx.id,
+    amount: tx.amount,
+    parsed_ok: tx.amount_parsed !== null,
+    kind: tx.kind,
+    source: tx.source,
+    merchant: tx.merchant,
+    status: tx.status
+  };
+  if (tx.source === 'KAKAOPAY' && tx.kind === 'PAYMENT' && tx.amount_parsed === 10000) r.amount_check = true;
+  if (tx.kind === 'TOPUP') r.skip = true;
+  if (tx.memo) r.memo = tx.memo;
+  Object.keys(extra || {}).forEach(function (k) {
+    if (extra[k]) r[k] = extra[k];
+  });
+  return r;
+}
+
+/**
+ * 이유가 있으면 DONE.
+ * 충전(TOPUP)과 입금(DEPOSIT)은 소비가 아니라서 이유를 묻지 않으므로 DONE (입금은 사용자 결정 2026-12-14).
+ * 나머지는 PENDING_REASON.
+ */
+function statusFor_(tx) {
+  if (tx.reason && String(tx.reason).trim() !== '') return 'DONE';
+  if (tx.kind === 'TOPUP' || tx.kind === 'DEPOSIT') return 'DONE';
+  return 'PENDING_REASON';
+}
+
+/** 환불은 음수로 맞춘다. 나머지 종류에 음수가 오면 null. */
+function signedAmount_(kind, amount) {
+  if (kind === 'REFUND') return -Math.abs(amount);
+  return amount < 0 ? null : amount;
+}
+
+/** merchant, reason, category_id, occurred_at 검사. 문제가 있으면 오류 코드를 돌려준다. */
+function checkEditableFields_(req, ctx) {
+  if (req.merchant !== undefined && (typeof req.merchant !== 'string' || req.merchant.length > MERCHANT_MAX_)) return 'bad_merchant';
+  if (req.reason !== undefined && (typeof req.reason !== 'string' || req.reason.length > REASON_MAX_)) return 'bad_reason';
+  if (req.memo !== undefined && (typeof req.memo !== 'string' || req.memo.length > MEMO_MAX_)) return 'bad_memo';
+  if (req.category_id !== undefined && req.category_id !== '') {
+    if (typeof req.category_id !== 'string') return 'bad_category';
+    var exists = ctx.repo.listCategories().some(function (c) { return c.id === req.category_id; });
+    if (!exists) return 'bad_category';
+  }
+  if (req.occurred_at !== undefined && isNaN(parseIsoMs_(req.occurred_at))) return 'bad_occurred_at';
+  if (req.kind !== undefined && KINDS_.indexOf(req.kind) < 0) return 'bad_kind';
+  if (req.amount !== undefined && !isValidAmount_(req.amount)) return 'bad_amount';
+  return null;
+}
+
+/**
+ * 직접 입력. client_id를 주면 같은 client_id로 몇 번 보내도 기록이 하나다 (오프라인 재전송 대비).
+ */
+function actionCreate_(req, ctx) {
+  var repo = ctx.repo;
+  var now = ctx.now();
+  var clientId = req.client_id === undefined || req.client_id === null ? '' : String(req.client_id);
+  if (clientId && !/^[A-Za-z0-9_-]{8,64}$/.test(clientId)) return fail_('bad_client_id');
+  if (clientId) {
+    var ex = repo.findTransactionByDedupeKey('manual:' + clientId);
+    if (ex) return { ok: true, duplicate: true, transaction: ex };
+  }
+  if (req.amount === undefined) return fail_('bad_amount');
+  var err = checkEditableFields_(req, ctx);
+  if (err) return fail_(err);
+
+  var kind = req.kind || 'PAYMENT';
+  var amount = signedAmount_(kind, req.amount);
+  if (amount === null) return fail_('bad_amount');
+  var occurredMs = req.occurred_at !== undefined ? parseIsoMs_(req.occurred_at) : now;
+  var id = ulid_(now);
+  var stamp = kstIso_(now, true);
+  var tx = {
+    id: id,
+    occurred_at: kstIso_(occurredMs, false),
+    received_at: stamp,
+    amount: amount,
+    amount_parsed: null,
+    kind: kind,
+    source: 'MANUAL',
+    merchant: req.merchant || '',
+    reason: req.reason || '',
+    memo: req.memo || '',
+    category_id: req.category_id || '',
+    status: '',
+    dedupe_key: 'manual:' + (clientId || id),
+    related_id: '',
+    parser_version: '',
+    pay_method: '',
+    deleted: false,
+    created_at: stamp,
+    updated_at: stamp
+  };
+  tx.status = statusFor_(tx);
+  repo.insertTransaction(tx);
+  return { ok: true, transaction: tx };
+}
+
+/**
+ * 이유, 메모, 카테고리, 금액, 가맹점, 시각, 종류 수정.
+ * 금액을 고쳐도 amount_parsed는 그대로 둔다 (파서 값과 비교용).
+ * PARSE_FAILED는 금액을 넣어야 풀린다.
+ */
+function actionUpdate_(req, ctx) {
+  var repo = ctx.repo;
+  var tx = typeof req.id === 'string' && req.id ? repo.findTransactionById(req.id) : null;
+  if (!tx || tx.deleted) return fail_('not_found');
+  var err = checkEditableFields_(req, ctx);
+  if (err) return fail_(err);
+
+  if (req.kind !== undefined) tx.kind = req.kind;
+  var amountGiven = req.amount !== undefined;
+  var amount = amountGiven ? req.amount : tx.amount;
+  if (!amountGiven && req.kind !== undefined) amount = Math.abs(amount);
+  amount = signedAmount_(tx.kind, amount);
+  if (amount === null) return fail_('bad_amount');
+  tx.amount = amount;
+  if (req.merchant !== undefined) tx.merchant = req.merchant;
+  if (req.reason !== undefined) tx.reason = req.reason;
+  if (req.memo !== undefined) tx.memo = req.memo;
+  if (req.category_id !== undefined) tx.category_id = req.category_id;
+  if (req.occurred_at !== undefined) tx.occurred_at = kstIso_(parseIsoMs_(req.occurred_at), false);
+  if (!(tx.status === 'PARSE_FAILED' && !amountGiven)) tx.status = statusFor_(tx);
+  tx.updated_at = kstIso_(ctx.now(), true);
+  repo.updateTransaction(tx);
+  return { ok: true, transaction: tx };
+}
+
+/** 소프트 삭제. 이미 지운 기록을 다시 지워도 성공으로 본다. */
+function actionDelete_(req, ctx) {
+  var repo = ctx.repo;
+  var tx = typeof req.id === 'string' && req.id ? repo.findTransactionById(req.id) : null;
+  if (!tx) return fail_('not_found');
+  if (!tx.deleted) {
+    tx.deleted = true;
+    tx.updated_at = kstIso_(ctx.now(), true);
+    repo.updateTransaction(tx);
+  }
+  return { ok: true, id: tx.id };
+}
+
+function byOccurredDesc_(a, b) {
+  return (Date.parse(b.occurred_at) - Date.parse(a.occurred_at)) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+}
+
+/**
+ * 홈 화면용 목록.
+ * recent: 최근 30건, pending: 이유 미입력, failed: 파싱 실패 (지운 기록은 빼고 거래 시각 최신순).
+ * summary: 오늘, 이번 주(월요일 시작), 이번 달 소비 합계 (한국 시각 기준).
+ * hints: 입력 화면용 자주 쓴 이유 5개와 가맹점별 최근 카테고리.
+ */
+function actionList_(req, ctx) {
+  var all = ctx.repo.allTransactions().filter(function (t) { return !t.deleted; }).sort(byOccurredDesc_);
+  return {
+    ok: true,
+    recent: all.slice(0, LIST_RECENT_),
+    pending: all.filter(function (t) { return t.status === 'PENDING_REASON'; }).slice(0, LIST_CAP_),
+    failed: all.filter(function (t) { return t.status === 'PARSE_FAILED'; }).slice(0, LIST_CAP_),
+    summary: spendSummary_(all, ctx.now()),
+    hints: inputHints_(all)
+  };
+}
+
+/** 기록 한 건. 지운 기록도 deleted=true로 돌려준다. */
+function actionGet_(req, ctx) {
+  var tx = typeof req.id === 'string' && req.id ? ctx.repo.findTransactionById(req.id) : null;
+  if (!tx) return fail_('not_found');
+  return { ok: true, transaction: tx };
+}
+
+/** 소비로 세는 것: PAYMENT와 REFUND(음수로 상계). TOPUP과 DEPOSIT은 뺀다. */
+function isSpend_(t) {
+  return !t.deleted && (t.kind === 'PAYMENT' || t.kind === 'REFUND');
+}
+
+function spendSummary_(txs, nowMs) {
+  var p = kstParts_(nowMs);
+  var dayStart = Date.UTC(p.y, p.mo - 1, p.d) - KST_OFFSET_MS_;
+  var dow = new Date(dayStart + KST_OFFSET_MS_).getUTCDay(); // 0 = 일요일
+  var weekStart = dayStart - ((dow + 6) % 7) * DAY_MS_;
+  var monthStart = Date.UTC(p.y, p.mo - 1, 1) - KST_OFFSET_MS_;
+  var dayEnd = dayStart + DAY_MS_;
+  var sum = { today: 0, week: 0, month: 0 };
+  txs.forEach(function (t) {
+    if (!isSpend_(t)) return;
+    var at = Date.parse(t.occurred_at);
+    if (isNaN(at) || at >= dayEnd) return;
+    var amount = Number(t.amount) || 0;
+    if (at >= dayStart) sum.today += amount;
+    if (at >= weekStart) sum.week += amount;
+    if (at >= monthStart) sum.month += amount;
+  });
+  return sum;
+}
+
+/** 이유가 적힌 최근 200건에서 자주 쓴 이유 5개와 가맹점별 최근 카테고리, 가장 많이 쓴 카테고리를 뽑는다. */
+function inputHints_(txs) {
+  var done = txs.filter(function (t) { return !t.deleted && t.reason; })
+    .sort(function (a, b) { return Date.parse(b.updated_at) - Date.parse(a.updated_at); })
+    .slice(0, 200);
+  var reasonCount = {};
+  var reasonOrder = [];
+  var catCount = {};
+  var byMerchant = {};
+  done.forEach(function (t) {
+    var r = String(t.reason).trim();
+    if (!Object.prototype.hasOwnProperty.call(reasonCount, r)) { reasonCount[r] = 0; reasonOrder.push(r); }
+    reasonCount[r] += 1;
+    if (t.category_id) {
+      catCount[t.category_id] = (catCount[t.category_id] || 0) + 1;
+      if (t.merchant && !Object.prototype.hasOwnProperty.call(byMerchant, t.merchant)) byMerchant[t.merchant] = t.category_id;
+    }
+  });
+  var reasons = reasonOrder.slice().sort(function (a, b) {
+    return (reasonCount[b] - reasonCount[a]) || (reasonOrder.indexOf(a) - reasonOrder.indexOf(b));
+  }).slice(0, 5);
+  var topCategory = null;
+  Object.keys(catCount).forEach(function (c) { if (!topCategory || catCount[c] > catCount[topCategory]) topCategory = c; });
+  return { reasons: reasons, category_by_merchant: byMerchant, top_category: topCategory };
+}
+
+function sortedCategories_(repo) {
+  return repo.listCategories().sort(function (a, b) { return (a.order || 0) - (b.order || 0); });
+}
+
+function actionCategories_(req, ctx) {
+  return { ok: true, categories: sortedCategories_(ctx.repo) };
+}

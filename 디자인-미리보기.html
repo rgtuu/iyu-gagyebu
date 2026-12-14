@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>이유 가계부 디자인 미리보기</title>
+<style>
+:root {
+  --bg: #f6f5f2;
+  --card: #ffffff;
+  --ink: #1d1d1f;
+  --muted: #8a8a8e;
+  --line: #e4e2dd;
+  --accent: #2f6b4f;
+  --accent-soft: #e3efe8;
+  --warn: #b4401f;
+  --warn-soft: #fbe9e3;
+  --wait: #8a6a10;
+  --wait-soft: #fbf3dc;
+  --radius: 14px;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141414; --card: #1f1f1f; --ink: #f1f1f1; --muted: #9a9a9e; --line: #2e2e2e;
+    --accent: #6fc39a; --accent-soft: #1f3329; --warn: #ff8a66; --warn-soft: #3a211a;
+    --wait: #e8c35a; --wait-soft: #332a12;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 17px/1.45 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+.page {
+  max-width: 560px; margin: 0 auto;
+  padding: calc(env(safe-area-inset-top) + 4px) 16px calc(env(safe-area-inset-bottom) + 24px);
+}
+.page:has(.actions.sticky) { padding-bottom: 0; }
+.page.has-fab { padding-bottom: calc(env(safe-area-inset-bottom) + 96px); }
+.muted { color: var(--muted); }
+.center { text-align: center; }
+.pad { padding: 24px 0; }
+
+/* 상단 막대 */
+.topbar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; min-height: 52px; }
+.topbar h1 { font-size: 17px; font-weight: 600; margin: 0; }
+.tb-side { justify-self: start; min-width: 44px; }
+.topbar > :last-child { justify-self: end; }
+.link { background: none; border: 0; color: var(--accent); padding: 10px 4px; min-height: 44px; font-size: 17px; }
+
+/* 합계 */
+.sums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 4px 0 12px; }
+.sum { background: var(--card); border-radius: var(--radius); padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; }
+.sum-l { font-size: 13px; color: var(--muted); }
+.sum-v { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; word-break: keep-all; }
+
+.banner { border-radius: 10px; padding: 10px 14px; margin: 8px 0; font-size: 15px; }
+.banner.wait { background: var(--wait-soft); color: var(--wait); }
+
+.card {
+  width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  border: 0; border-radius: var(--radius); padding: 16px; min-height: 60px; margin: 8px 0 4px; text-align: left;
+}
+.card.pending { background: var(--accent); color: #fff; }
+.card-title { font-weight: 700; font-size: 18px; white-space: nowrap; }
+.card-go { font-size: 14px; opacity: .9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.sec { font-size: 14px; color: var(--muted); font-weight: 600; margin: 18px 4px 6px; }
+
+/* 목록 */
+.txlist { list-style: none; margin: 0; padding: 0; background: var(--card); border-radius: var(--radius); overflow: hidden; }
+.txlist li + li { border-top: 1px solid var(--line); }
+.tx {
+  width: 100%; display: flex; justify-content: space-between; gap: 12px; align-items: center;
+  background: none; border: 0; padding: 12px 14px; min-height: 60px; text-align: left;
+}
+.tx-main, .tx-side { display: flex; flex-direction: column; min-width: 0; }
+.tx-side { align-items: flex-end; flex-shrink: 0; }
+.tx .r { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tx .r.none { color: var(--muted); font-weight: 400; }
+.tx .sub { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.amt { font-weight: 700; font-variant-numeric: tabular-nums; }
+.amt.plus { color: var(--accent); }
+.tx.failed { background: var(--warn-soft); box-shadow: inset 4px 0 0 var(--warn); }
+.tx.failed .r.none, .tx.failed .amt { color: var(--warn); font-weight: 600; }
+.tx.queued .sub { color: var(--wait); }
+
+.fab {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(env(safe-area-inset-bottom) + 16px);
+  width: min(528px, calc(100% - 32px)); min-height: 56px;
+  border: 0; border-radius: 28px; background: var(--ink); color: var(--bg);
+  font-size: 17px; font-weight: 700; box-shadow: 0 6px 20px rgba(0,0,0,.18);
+}
+
+/* 입력 화면 */
+.record { display: flex; flex-direction: column; gap: 6px; }
+.amount-box { text-align: center; margin: 8px 0 2px; }
+.amount-show {
+  background: none; border: 0; font-size: 44px; font-weight: 800; letter-spacing: -0.5px;
+  font-variant-numeric: tabular-nums; padding: 4px 12px; min-height: 64px; border-radius: 12px;
+}
+.amount-input {
+  display: none; width: 100%; text-align: center; font-size: 40px; font-weight: 800;
+  border: 2px solid var(--accent); border-radius: 14px; background: var(--card); padding: 6px 12px; min-height: 64px;
+  font-variant-numeric: tabular-nums;
+}
+.amount-box.editing .amount-show { display: none; }
+.amount-box.editing .amount-input { display: block; }
+.amount-box.error .amount-input { border-color: var(--warn); }
+.warn { margin: 2px 0 0; text-align: center; color: var(--warn); font-weight: 700; }
+.hint { margin: 2px 0; font-size: 14px; color: var(--muted); }
+.record > .hint { text-align: center; }
+
+.meta { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 8px 0; background: var(--card); border-radius: var(--radius); padding: 10px 12px; }
+.meta div { min-width: 0; }
+.meta dt { font-size: 12px; color: var(--muted); }
+.meta dd { margin: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.lab { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.label { font-size: 13px; color: var(--muted); font-weight: 600; margin: 6px 2px 0; }
+.lab .label { margin-top: 0; }
+.field {
+  width: 100%; border: 1px solid var(--line); background: var(--card); border-radius: 12px;
+  padding: 12px 14px; min-height: 48px; font-size: 17px; -webkit-appearance: none; appearance: none;
+}
+.field:focus, .amount-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.field.reason { font-size: 19px; }
+
+
+.actions { display: grid; grid-template-columns: 1fr 1.6fr; gap: 10px; margin-top: 14px; }
+.actions.one { grid-template-columns: 1fr; }
+.quick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 4px; }
+.quick-btn { min-height: 48px; }
+.memo-line { margin: 0 2px; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.actions.sticky {
+  position: sticky; bottom: 0; z-index: 2; margin: 14px -16px 0; padding: 10px 16px calc(env(safe-area-inset-bottom) + 10px);
+  background: var(--bg);
+}
+.btn {
+  border: 1px solid var(--line); background: var(--card); border-radius: 14px;
+  min-height: 52px; padding: 10px 12px; font-size: 17px; font-weight: 600; white-space: nowrap;
+}
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.ghost { background: transparent; color: var(--accent); margin-top: 6px; }
+.btn.danger { background: transparent; border-color: transparent; color: var(--warn); margin-top: 2px; }
+
+/* 저장 확인과 알림 */
+.saved {
+  position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  background: color-mix(in srgb, var(--bg) 88%, transparent); font-size: 20px; font-weight: 700;
+}
+.saved .check { width: 64px; height: 64px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 34px; }
+.toast {
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 84px);
+  background: var(--ink); color: var(--bg); padding: 10px 14px; border-radius: 12px; font-size: 15px;
+  display: flex; gap: 12px; align-items: center; width: max-content; max-width: calc(100% - 32px); z-index: 10;
+}
+.toast-btn { background: none; border: 0; color: var(--accent-soft); font-weight: 700; min-height: 44px; }
+
+/* 설정과 빈 화면 */
+.box { background: var(--card); border-radius: var(--radius); padding: 14px; margin: 10px 0; }
+.box .sec { margin-top: 0; }
+.box .actions { grid-template-columns: 1fr 1fr; }
+.code { display: block; background: var(--bg); border-radius: 8px; padding: 10px; font-size: 14px; word-break: break-all; }
+.empty { text-align: center; padding: 48px 12px; }
+.empty .big { font-size: 20px; font-weight: 700; }
+.empty .btn { width: 100%; margin-top: 12px; }
+/* ---- 미리보기 틀 ---- */
+body.pv { background: #d9d6cf; }
+@media (prefers-color-scheme: dark) { body.pv { background: #0b0b0b; } }
+.pv-head { max-width: 560px; margin: 0 auto; padding: 14px 14px 4px; }
+.pv-head h1 { font-size: 19px; margin: 0 0 2px; }
+.pv-head p { margin: 0; color: var(--muted); font-size: 14px; }
+.pv-tabs { display: flex; gap: 6px; overflow-x: auto; padding: 10px 0 4px; scrollbar-width: none; }
+.pv-tabs::-webkit-scrollbar { display: none; }
+.pv-tabs button { flex: none; border: 1px solid var(--line); background: var(--card); border-radius: 18px; padding: 7px 13px; min-height: 40px; font-size: 15px; }
+.pv-tabs button.on { background: var(--ink); color: var(--bg); border-color: var(--ink); font-weight: 700; }
+.pv-stage { display: flex; flex-direction: column; align-items: center; padding: 10px 12px 40px; }
+.phone {
+  position: relative; width: min(390px, calc(100% - 20px)); height: min(844px, max(600px, calc(100svh - 170px)));
+  background: var(--bg); border-radius: 38px; overflow: hidden;
+  box-shadow: 0 0 0 9px #1b1b1d, 0 18px 50px rgba(0,0,0,.35);
+}
+.sb { position: absolute; top: 0; left: 0; right: 0; height: 44px; display: flex; justify-content: space-between; align-items: center; padding: 0 30px; font-size: 15px; font-weight: 600; z-index: 6; }
+.sb.light { color: #fff; }
+.screen { position: absolute; left: 0; right: 0; top: 44px; bottom: 0; overflow-y: auto; overflow-x: hidden; }
+.screen .page { padding-top: 0; }
+.phone .fab, .phone .toast, .phone .saved { position: absolute; }
+.phone .fab { bottom: 16px; }
+.phone .toast { bottom: 84px; }
+.phone.safari .screen { bottom: 82px; }
+.phone.safari .fab { bottom: 98px; }
+.phone.safari .toast { bottom: 166px; }
+.phone.kbd .screen { bottom: 330px; }
+.wall { position: absolute; inset: 0; background: linear-gradient(165deg, #33557d 0%, #7c6a99 45%, #d28f73 100%); color: #fff; text-align: center; }
+.wall .icons { display: grid; grid-template-columns: repeat(4, 62px); justify-content: center; gap: 26px 22px; padding-top: 70px; }
+.wall .icons i { width: 62px; height: 62px; border-radius: 15px; background: rgba(255,255,255,.22); }
+.wall .clock { font-size: 82px; font-weight: 300; margin-top: 92px; letter-spacing: -2px; line-height: 1; }
+.wall .date { font-size: 19px; font-weight: 500; margin-top: 6px; opacity: .95; }
+.wall .tip { position: absolute; left: 0; right: 0; bottom: 30px; font-size: 13px; opacity: .8; }
+.ntf { position: absolute; left: 10px; right: 10px; display: flex; gap: 10px; align-items: flex-start; text-align: left;
+  background: rgba(246,246,246,.9); color: #111; border-radius: 20px; padding: 11px 13px; box-shadow: 0 4px 16px rgba(0,0,0,.18);
+  -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); z-index: 5; }
+.ntf .ic { flex: none; width: 38px; height: 38px; border-radius: 9px; display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 13px; }
+.ntf .ic.msg { background: #34c759; }
+.ntf .ic.sc { background: linear-gradient(135deg, #e0436e, #7a4ce0 55%, #2f8be6); }
+.ntf .tx2 { flex: 1; min-width: 0; }
+.ntf .row { display: flex; justify-content: space-between; gap: 8px; }
+.ntf .t { font-weight: 700; font-size: 15px; }
+.ntf .tm { color: #6b6b70; font-size: 13px; }
+.ntf .b { font-size: 14px; white-space: pre-line; line-height: 1.35; margin-top: 1px; }
+.ntf.small { opacity: .92; transform: scale(.96); }
+.sbar { position: absolute; left: 0; right: 0; bottom: 0; height: 82px; background: color-mix(in srgb, var(--bg) 94%, #888); border-top: 1px solid var(--line); z-index: 4; }
+.sbar .pill { margin: 8px 14px 0; height: 44px; border-radius: 13px; background: var(--card); display: flex; align-items: center; justify-content: space-between; padding: 0 14px; font-size: 15px; box-shadow: 0 1px 4px rgba(0,0,0,.1); }
+.sbar .pill b { font-weight: 500; }
+.sbar .pill span { color: var(--muted); font-size: 14px; }
+.kb { position: absolute; left: 0; right: 0; bottom: 0; height: 330px; background: #d3d5db; z-index: 4; display: flex; flex-direction: column; }
+.kb .acc { height: 44px; display: flex; justify-content: space-between; align-items: center; padding: 0 16px; background: #f3f3f5; color: #8b8b90; font-size: 18px; border-bottom: 1px solid #c4c5ca; }
+.kb .acc b { color: #0a7aff; font-size: 17px; }
+.kb .rows { flex: 1; display: flex; flex-direction: column; gap: 11px; padding: 9px 3px 0; }
+.kb .r { display: flex; gap: 6px; justify-content: center; }
+.kb .k { flex: 1; max-width: 33px; height: 42px; border-radius: 5px; background: #fff; color: #111; display: grid; place-items: center; font-size: 19px; box-shadow: 0 1px 0 #8e8f93; }
+.kb .k.w { max-width: 44px; flex: 1.3; background: #abaeb6; font-size: 15px; }
+.kb .k.sp { max-width: none; flex: 5; font-size: 15px; }
+.kb .k.go { max-width: none; flex: 2; background: #0a7aff; color: #fff; font-size: 15px; }
+@media (prefers-color-scheme: dark) {
+  .kb { background: #2c2c2e; } .kb .acc { background: #1f1f21; border-color: #000; }
+  .kb .k { background: #6b6b6e; color: #fff; box-shadow: 0 1px 0 #111; } .kb .k.w { background: #4a4a4c; }
+}
+.typing::after { content: ''; display: inline-block; width: 2px; height: 1.1em; background: var(--accent); vertical-align: -3px; margin-left: 1px; animation: blink 1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.pv-cap { width: min(390px, calc(100% - 20px)); margin-top: 22px; background: var(--card); border-radius: 14px; padding: 13px 15px; font-size: 15px; line-height: 1.55; }
+.pv-cap b { display: block; font-size: 16px; margin-bottom: 3px; }
+.pv-cap p { margin: 6px 0 0; }
+.pv-cap .muted { font-size: 14px; }
+.pv-nav { width: min(390px, calc(100% - 20px)); display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; margin-top: 10px; }
+.pv-nav .dots { display: flex; gap: 6px; }
+.pv-nav .dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
+.pv-nav .dots i.on { background: var(--accent); }
+.pv-nav .btn { min-height: 46px; }
+.pv-note { width: min(390px, calc(100% - 20px)); margin-top: 12px; font-size: 14px; color: var(--muted); line-height: 1.55; }
+.pv-note h2 { font-size: 15px; color: var(--ink); margin: 14px 0 4px; }
+.pv-note p { margin: 0 0 6px; }
+</style>
+</head>
+<body class="pv">
+<header class="pv-head">
+  <h1>이유 가계부 디자인 미리보기</h1>
+  <p>가짜 데이터로 그린 화면이에요. 버튼을 눌러 볼 수 있어요.</p>
+  <nav class="pv-tabs" id="tabs"></nav>
+</header>
+<div class="pv-stage">
+  <div class="phone" id="phone"></div>
+  <div class="pv-nav" id="nav"></div>
+  <div class="pv-cap" id="cap"></div>
+  <div class="pv-note" id="note"></div>
+</div>
+<script>
+'use strict';
+const won = (n) => '₩' + String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'text') el.textContent = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k in el) el[k] = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false) el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  return el;
+}
+
+const SMS = '[Web발신]\n하나,12/14 17:42\n999-******-00000\n출금4,800원\n메가커피';
+
+const LIST = [
+  { fail: true, sub: '하나은행', t: '오늘 18:30' },
+  { go: 'record', none: '이유 없음', sub: '하나은행 / 메가커피', amt: 4800, t: '오늘 17:42', coffee: true },
+  { none: '충전 (소비 아님)', sub: '쿠팡', amt: 100000, t: '충전 오늘 15:00' },
+  { go: 'coupang', none: '이유 없음', sub: '쿠팡 / 가짜 생수 2L x 12 외 1건 / 결제: 쿠페이(쿠페이 머니)', amt: 11610, t: '오늘 14:55' },
+  { go: 'kakao', none: '이유 없음', sub: '카카오페이', amt: 10000, t: '오늘 14:15' },
+  { none: '입금', sub: '하나은행', amt: 100, plus: true, t: '입금 오늘 14:12' },
+  { go: 'record', none: '이유 없음', sub: '하나은행 / 토스', amt: 100, t: '오늘 14:09' },
+  { r: '출근길 커피', sub: '하나은행 / 메가커피', amt: 4500, t: '오늘 08:49' },
+  { r: '야식', sub: '하나은행 / 배달의민족', amt: 23000, t: '어제 19:05' },
+  { r: '간식', sub: '직접 입력 / 시장 떡집', amt: 6000, t: '어제 16:10' },
+  { r: '점심', sub: '하나은행 / 김밥천국', amt: 8500, t: '12/12 12:20' },
+  { r: '점심', sub: '하나은행 / 김밥천국', amt: 9000, t: '12/11 12:31' },
+];
+
+let tab = 'flow';
+let step = 0;
+
+function topbar(title, left, right) {
+  return h('header', { class: 'topbar' }, left || h('span', { class: 'tb-side' }), h('h1', { text: title }), right || h('span', { class: 'tb-side' }));
+}
+const back = (label = '‹ 홈') => h('button', { class: 'tb-side link', onclick: () => show('home') }, label);
+
+/* ---------- 홈 ---------- */
+function home(o = {}) {
+  const pending = o.saved ? 3 : 4;
+  const list = h('ul', { class: 'txlist' }, LIST.map((t) => {
+    const done = o.saved && t.coffee;
+    const reason = done ? '퇴근길 커피' : t.r;
+    const sub = t.sub;
+    return h('li', null, h('button', { class: 'tx' + (t.fail ? ' failed' : ''), onclick: () => t.go && !done && show(t.go) },
+      h('span', { class: 'tx-main' },
+        reason ? h('span', { class: 'r', text: reason }) : h('span', { class: 'r none', text: t.fail ? '금액을 읽지 못했어요' : t.none }),
+        h('span', { class: 'sub', text: sub })),
+      h('span', { class: 'tx-side' },
+        h('span', { class: 'amt' + (t.plus ? ' plus' : ''), text: t.fail ? '₩?' : won(t.amt) }),
+        h('span', { class: 'sub', text: t.t }))));
+  }));
+  return [h('main', { class: 'page has-fab' },
+    topbar('이유 가계부', null, h('button', { class: 'tb-side link', onclick: () => show('settings') }, '설정')),
+    h('section', { class: 'sums' }, [['오늘', 31010], ['이번 주', 31010], ['이번 달', 82010]].map(([l, v]) =>
+      h('div', { class: 'sum' }, h('span', { class: 'sum-l', text: l }), h('span', { class: 'sum-v', text: won(v) })))),
+    o.wait ? h('div', { class: 'banner wait' }, '전송 대기 1건', h('small', { text: ' 연결되면 자동으로 보내요' })) : null,
+    h('button', { class: 'card pending', onclick: () => show('record') },
+      h('span', { class: 'card-title', text: `이유 비어 있음 ${pending}건` }), h('span', { class: 'card-go', text: '오래된 것부터 적기 ›' })),
+    h('h2', { class: 'sec', text: '최근 기록' }), list)];
+}
+
+/* ---------- 입력 ---------- */
+function record(o) {
+  const form = h('form', { class: 'record', onsubmit: (e) => { e.preventDefault(); savedThenHome(); } });
+  const amtIn = h('input', { class: 'amount-input', value: o.amount === null ? '' : won(o.amount), inputmode: 'numeric', 'aria-label': '금액' });
+  const amtShow = h('button', { type: 'button', class: 'amount-show', text: o.amount === null ? '' : won(o.amount) });
+  const box = h('div', { class: 'amount-box' + (o.editAmount ? ' editing' : '') }, amtShow, amtIn);
+  amtShow.onclick = () => { box.classList.add('editing'); amtIn.focus(); amtIn.select(); };
+  form.append(box);
+  if (o.warn) form.append(h('p', { class: 'warn', text: o.warn }));
+  if (o.hint) form.append(h('p', { class: 'hint', text: o.hint }));
+  if (o.meta) form.append(h('dl', { class: 'meta' }, o.meta.map(([k, v]) => h('div', null, h('dt', { text: k }), h('dd', { text: v })))));
+  if (o.memo) form.append(h('p', { class: 'memo-line', text: o.memo }));
+  let reason;
+  if (o.typing === undefined) reason = h('input', { class: 'field reason', value: o.reason || '' });
+  else {
+    reason = h('div', { class: 'field reason', style: o.focus ? 'outline:2px solid var(--accent);outline-offset:1px' : '' });
+    if (o.focus) reason.append(h('span', { class: 'typing' }));
+    if (o.typing) reason.append(h('span', { text: o.typing }));
+  }
+  form.append(h('label', { class: 'lab' }, h('span', { class: 'label', text: '이유' }), reason));
+  form.append(h('div', { class: 'quick' }, ['담배', '커피'].map((r) => h('button', { type: 'button', class: 'btn quick-btn', onclick: () => { if (reason.tagName === 'INPUT') reason.value = r; savedThenHome(); } }, r))));
+  form.append(h('div', { class: 'actions sticky one' }, h('button', { type: 'submit', class: 'btn primary' }, '저장')));
+  if (!o.manual) form.append(h('button', { type: 'button', class: 'btn danger' }, '삭제'));
+  return [h('main', { class: 'page' }, topbar(o.title, back(o.backLabel)), form)];
+}
+
+const coffee = (extra) => record(Object.assign({
+  title: '기록', amount: 4800, meta: [['출처', '하나은행'], ['가맹점', '메가커피'], ['시각', '오늘 17:42']],
+}, extra));
+const kakao = () => record({
+  title: '기록', amount: 10000, editAmount: true, warn: '실제 결제 금액을 확인해 주세요',
+  hint: '카카오페이 머니가 모자라면 1만 원이 충전되어 실제 결제보다 클 수 있어요.',
+  meta: [['출처', '카카오페이'], ['가맹점', '카카오페이'], ['시각', '오늘 14:15']],
+});
+const coupang = () => record({ title: '기록', amount: 11610, meta: [['출처', '쿠팡'], ['가맹점', '쿠팡'], ['시각', '오늘 14:55']], memo: '가짜 생수 2L x 12 외 1건 / 결제: 쿠페이(쿠페이 머니)' });
+const manual = () => record({ title: '직접 입력', amount: null, editAmount: true, manual: true });
+
+/* ---------- 설정 ---------- */
+function settings() {
+  const lab = (l, el) => h('label', { class: 'lab' }, h('span', { class: 'label', text: l }), el);
+  return [h('main', { class: 'page' }, topbar('설정', back()),
+    h('section', { class: 'box' },
+      lab('저장소 주소 (웹 앱 URL)', h('input', { class: 'field', value: 'https://script.google.com/macros/s/가짜주소/exec' })),
+      lab('쓰기 토큰', h('input', { class: 'field', type: 'password', value: 'xxxxxxxxxxxxxxxxxxxxxxxx' })),
+      h('p', { class: 'hint', text: '토큰은 이 기기에만 저장돼요. 주소창에는 절대 넣지 않아요.' }),
+      h('div', { class: 'actions' }, h('button', { class: 'btn' }, '저장'), h('button', { class: 'btn primary' }, '연결 점검')),
+      h('p', { class: 'hint', text: '연결됐어요 (812ms, 카테고리 11개)' })),
+    h('section', { class: 'box' }, h('h2', { class: 'sec', text: '단축어가 여는 주소' }),
+      h('p', { class: 'hint', text: '단축어는 ingest 응답의 id로 아래 주소를 열면 돼요.' }),
+      h('code', { class: 'code', text: 'https://아이디.github.io/저장소/#/r/<id>' }),
+      h('p', { class: 'hint', text: '응답에 skip이 있으면(쿠페이 충전) 열지 않아요.' })),
+    h('section', { class: 'box' }, h('h2', { class: 'sec', text: 'Safari와 홈 화면 앱' }),
+      h('p', { class: 'hint', text: '단축어가 연 주소는 Safari에서 열릴 수 있어요. Safari와 홈 화면 앱은 저장 공간이 따로라서 두 곳 모두에서 토큰을 한 번씩 넣어 주세요.' })),
+    h('section', { class: 'box' }, h('h2', { class: 'sec', text: '전송 대기' }), h('p', { text: '대기 중인 작업 없음' }), h('button', { class: 'btn' }, '지금 보내기')))];
+}
+
+/* ---------- 아이폰 조각 ---------- */
+const statusBar = (light) => h('div', { class: 'sb' + (light ? ' light' : '') }, h('span', { text: '17:42' }), h('span', { text: '5G  ▮▮▮' }));
+const notif = (kind, title, body, top, small) => h('div', { class: 'ntf' + (small ? ' small' : ''), style: `top:${top}px` },
+  h('span', { class: 'ic ' + kind, text: kind === 'msg' ? '문자' : '단축' }),
+  h('div', { class: 'tx2' }, h('div', { class: 'row' }, h('span', { class: 't', text: title }), h('span', { class: 'tm', text: '지금' })), h('div', { class: 'b', text: body })));
+function keyboard() {
+  const rows = ['ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔ', 'ㅁㄴㅇㄹㅎㅗㅓㅏㅣ'];
+  return h('div', { class: 'kb' },
+    h('div', { class: 'acc' }, h('span', { text: '∧   ∨' }), h('b', { text: '완료' })),
+    h('div', { class: 'rows' },
+      rows.map((r) => h('div', { class: 'r' }, [...r].map((c) => h('span', { class: 'k', text: c })))),
+      h('div', { class: 'r' }, h('span', { class: 'k w', text: '⇧' }), [...'ㅋㅌㅊㅍㅠㅜㅡ'].map((c) => h('span', { class: 'k', text: c })), h('span', { class: 'k w', text: '⌫' })),
+      h('div', { class: 'r' }, h('span', { class: 'k w', text: '123' }), h('span', { class: 'k w', text: '한' }), h('span', { class: 'k sp', text: '스페이스' }), h('span', { class: 'k go', text: '완료' }))));
+}
+const safariBar = () => h('div', { class: 'sbar' }, h('div', { class: 'pill' }, h('span', { text: '가가' }), h('b', { text: '아이디.github.io' }), h('span', { text: '↻' })));
+const savedOverlay = () => h('div', { class: 'saved' }, h('span', { class: 'check', text: '✓' }), h('span', { text: '저장했어요' }));
+const toast = (msg, btn) => h('div', { class: 'toast' }, h('span', { text: msg }), btn ? h('button', { class: 'toast-btn', onclick: () => show('record') }, btn) : null);
+
+/* ---------- 결제 흐름 ---------- */
+const wall = () => h('div', { class: 'wall' }, h('div', { class: 'icons' }, Array.from({ length: 24 }, () => h('i'))));
+const FLOW = [
+  {
+    cap: ['1. 결제하면 하나은행 문자가 와요', '메가커피에서 4,800원을 결제했어요. 1599-1111에서 출금 문자가 와요. 폰을 쓰는 중이면 화면 위에 알림이 떠요.'],
+    build: () => ({ cls: '', light: true, kids: [wall(), notif('msg', '1599-1111', SMS, 54)] }),
+  },
+  {
+    cap: ['2. 단축어 자동화가 문자를 서버로 보내요', '「메시지를 받을 때」 자동화가 바로 실행돼요. 문자 원문을 저장소로 보내고 1~2초 안에 기록 번호(id)를 돌려받아요. 이 알림은 자동화의 「실행 시 알림」을 켰을 때만 보여요.',
+      '쿠페이 충전 문자는 서버가 충전으로 저장하고 여기서 끝나요. 입력 화면을 열지 않아요.'],
+    build: () => ({ cls: '', light: true, kids: [wall(), notif('msg', '1599-1111', SMS, 140, true), notif('sc', '단축어', '자동화 실행 중: 이유 가계부 기록', 54)] }),
+  },
+  {
+    cap: ['3. 그 기록의 입력 화면이 열려요', '단축어가 #/r/<id> 주소를 열어요. 금액과 가맹점과 시각이 채워져 있고 이유 칸 하나에 커서가 가 있어요.',
+      '단축어가 연 주소는 Safari로 열려요. iOS가 키보드를 자동으로 못 올리면 이유 칸을 한 번 누르면 돼요.'],
+    build: () => ({ cls: 'kbd', kids: [h('div', { class: 'screen' }, coffee({ typing: '', focus: true })), keyboard()] }),
+  },
+  {
+    cap: ['4. 이유를 적고 저장해요', '「퇴근길 커피」만 적고 저장(또는 키보드의 완료)을 눌렀어요. 0.5초 동안 확인 표시가 떠요.',
+      '카테고리는 묻지 않아요. 일주일마다 Claude가 기록을 보고 묶어서 보고해요.'],
+    build: () => ({ cls: 'safari', kids: [h('div', { class: 'screen' }, coffee({ typing: '퇴근길 커피' })), savedOverlay(), safariBar()] }),
+  },
+  {
+    cap: ['5. 홈으로 돌아와요', '방금 기록에 이유가 들어갔고 미입력이 3건으로 줄었어요. 아래 알림의 「다음 미입력 건」을 누르면 남은 것을 이어서 적어요.'],
+    build: () => ({ cls: 'safari', kids: [h('div', { class: 'screen' }, home({ saved: true })), h('button', { class: 'fab', onclick: () => show('manual') }, '+ 직접 입력'), toast('이유 비어 있음 3건', '다음 미입력 건'), safariBar()] }),
+  },
+];
+
+const TABS = {
+  flow: { name: '결제 흐름' },
+  home: { name: '홈', cap: ['홈', '위는 오늘과 이번 주(월요일부터)와 이번 달 소비 합계예요. 초록 카드를 누르면 이유가 빈 기록을 오래된 것부터 차례로 열어요.', '빨간 줄은 문자에서 금액을 읽지 못한 기록이에요. 충전과 입금은 소비가 아니라서 이유를 묻지 않아요. 카테고리는 주간 보고 뒤에 붙어요.'] },
+  record: { name: '입력', cap: ['기록 입력', '목록에서 기록을 누르거나 단축어가 열면 나오는 화면이에요. 이유 칸 하나만 적고 저장하면 끝이에요. 「담배」나 「커피」는 버튼 한 번으로 저장돼요.', '금액이 틀렸으면 금액 숫자를 누르면 고칠 수 있어요.'] },
+  coupang: { name: '쿠팡', cap: ['쿠팡 주문', '쿠팡 메일로 들어온 기록은 상품명과 결제수단이 이미 적혀 있어요. 이유만 짧게 적으면 돼요.'] },
+  kakao: { name: '금액 확인', cap: ['카카오페이 금액 확인', '카카오페이 결제가 정확히 10,000원이면 자동 충전액일 수 있어서 금액 칸이 먼저 열려요.', '실제 금액으로 고치면 문자 금액 10,000원은 따로 남아요.'] },
+  manual: { name: '직접 입력', cap: ['직접 입력', '현금처럼 문자가 안 오는 결제는 홈 아래 「+ 직접 입력」으로 적어요. 금액만 넣고 「담배」나 「커피」를 누르면 바로 저장돼요.', '시각은 저장한 때로 들어가요.'] },
+  settings: { name: '설정', cap: ['설정', '처음 한 번 저장소 주소와 쓰기 토큰을 붙여 넣어요. Safari와 홈 화면 앱에서 한 번씩 넣어야 해요.'] },
+};
+
+function phoneFor() {
+  if (tab === 'flow') return FLOW[step].build();
+  if (tab === 'home') return { kids: [h('div', { class: 'screen' }, home()), h('button', { class: 'fab', onclick: () => show('manual') }, '+ 직접 입력')] };
+  if (tab === 'record') return { kids: [h('div', { class: 'screen' }, coffee({ backLabel: '‹ 홈' }))] };
+  if (tab === 'coupang') return { kids: [h('div', { class: 'screen' }, coupang())] };
+  if (tab === 'kakao') return { kids: [h('div', { class: 'screen' }, kakao())] };
+  if (tab === 'manual') return { kids: [h('div', { class: 'screen' }, manual())] };
+  return { kids: [h('div', { class: 'screen' }, settings())] };
+}
+
+function savedThenHome() {
+  const ph = document.getElementById('phone');
+  ph.append(savedOverlay());
+  setTimeout(() => { show('home'); ph.append(toast('이유 비어 있음 3건', '다음 미입력 건')); }, 500);
+}
+
+function render() {
+  const ph = document.getElementById('phone');
+  const p = phoneFor();
+  ph.className = 'phone ' + (p.cls || '');
+  ph.replaceChildren(statusBar(p.light), ...p.kids);
+  const sc = ph.querySelector('.screen');
+  const rf = ph.querySelector('.field.reason');
+  if (p.cls === 'kbd' && sc && rf) sc.scrollTop = rf.closest('.lab').offsetTop - 8;
+  const cap = tab === 'flow' ? FLOW[step].cap : TABS[tab].cap;
+  document.getElementById('cap').replaceChildren(h('b', { text: cap[0] }), h('span', { text: cap[1] }), cap[2] ? h('p', { class: 'muted', text: cap[2] }) : null);
+  document.getElementById('tabs').replaceChildren(...Object.entries(TABS).map(([k, t]) => h('button', { class: k === tab ? 'on' : '', onclick: () => show(k) }, t.name)));
+  const nav = document.getElementById('nav');
+  nav.replaceChildren();
+  nav.style.display = tab === 'flow' ? '' : 'none';
+  if (tab === 'flow') {
+    nav.append(
+      h('button', { class: 'btn', disabled: step === 0, onclick: () => { step -= 1; render(); } }, '‹ 이전'),
+      h('div', { class: 'dots' }, FLOW.map((_, i) => h('i', { class: i === step ? 'on' : '' }))),
+      h('button', { class: 'btn primary', onclick: () => { step = (step + 1) % FLOW.length; render(); } }, step === FLOW.length - 1 ? '처음으로' : '다음 ›'));
+  }
+  document.getElementById('note').replaceChildren(...(tab === 'flow' ? [
+    h('h2', { text: '폰이 잠겨 있을 때' }),
+    h('p', { text: '문자 자동화는 잠금 중에도 보통 실행돼요. 그러면 기록은 서버에 먼저 생기고 입력 화면은 잠금을 푼 뒤에 보일 수 있어요. 못 적은 건은 홈의 「이유 비어 있음」에 남아요. 실제 동작은 3단계(단축어)에서 폰으로 확인해요.' }),
+    h('h2', { text: '쿠팡 주문 메일' }),
+    h('p', { text: '아이폰 메일 앱이 메일을 받아온 뒤(최대 15분쯤) 같은 흐름으로 들어와요. 메모에 첫 상품명과 결제수단이 미리 들어가 있어요.' }),
+  ] : []));
+}
+
+function show(k) { tab = k; if (k === 'flow') step = 0; render(); window.scrollTo(0, 0); }
+render();
+</script>
+</body>
+</html>

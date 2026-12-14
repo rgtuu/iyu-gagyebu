@@ -1,0 +1,214 @@
+'use strict';
+// PWA의 순수 모듈(형식, 라우팅, 오프라인 큐 로직) 테스트.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+const load = (f) => import(pathToFileURL(path.join(__dirname, '..', 'pwa', 'js', f)).href);
+
+const NOW = Date.parse('2026-12-14T20:00:00+09:00');
+
+test('금액 형식: ₩12,000', async () => {
+  const { won, parseWonInput } = await load('format.js');
+  assert.equal(won(12000), '₩12,000');
+  assert.equal(won(100), '₩100');
+  assert.equal(won(0), '₩0');
+  assert.equal(won(-4500), '-₩4,500');
+  assert.equal(won(1234567), '₩1,234,567');
+  assert.equal(won(null), '₩–');
+  assert.equal(parseWonInput('₩4,500'), 4500);
+  assert.equal(parseWonInput('4500원'), 4500);
+  assert.equal(parseWonInput(''), null);
+  assert.equal(parseWonInput('abc'), null);
+});
+
+test('시각 형식: 한국 시각 24시간제', async () => {
+  const { timeLabel, isoKst, toInputValue, fromInputValue } = await load('format.js');
+  assert.equal(timeLabel('2026-12-14T14:09:00+09:00', NOW), '오늘 14:09');
+  assert.equal(timeLabel('2026-12-14T00:05:00+09:00', NOW), '오늘 00:05');
+  assert.equal(timeLabel('2026-12-13T23:59:00+09:00', NOW), '어제 23:59');
+  assert.equal(timeLabel('2026-12-01T09:00:00+09:00', NOW), '12/1 09:00');
+  assert.equal(timeLabel('2025-12-31T21:00:00+09:00', NOW), '2025/12/31 21:00');
+  // UTC로 적힌 시각도 한국 시각으로 보인다.
+  assert.equal(timeLabel('2026-12-14T05:09:00Z', NOW), '오늘 14:09');
+  assert.equal(isoKst(NOW), '2026-12-14T20:00:00+09:00');
+  assert.equal(toInputValue(NOW), '2026-12-14T20:00');
+  assert.equal(fromInputValue('2026-12-14T20:00'), '2026-12-14T20:00:00+09:00');
+  assert.equal(fromInputValue('bad'), null);
+});
+
+test('주소 형식: 단축어가 여는 #/r/<id>', async () => {
+  const { parseRoute } = await load('logic.js');
+  assert.deepEqual(parseRoute(''), { name: 'home' });
+  assert.deepEqual(parseRoute('#/'), { name: 'home' });
+  assert.deepEqual(parseRoute('#/r/01KCE3ABCDEFGHJKMNPQRSTVWX'), { name: 'record', id: '01KCE3ABCDEFGHJKMNPQRSTVWX', chain: false });
+  assert.deepEqual(parseRoute('#/r/01KCE3ABCDEFGHJKMNPQRSTVWX?chain=1'), { name: 'record', id: '01KCE3ABCDEFGHJKMNPQRSTVWX', chain: true });
+  assert.deepEqual(parseRoute('#/new'), { name: 'new' });
+  // 원문을 주소에 실어 보내는 방식은 없다 (사용자 결정 2026-12-14).
+  assert.deepEqual(parseRoute('#/new?raw=' + encodeURIComponent('[Web발신]\n하나,12/14')), { name: 'new' });
+  assert.deepEqual(parseRoute('#/settings'), { name: 'settings' });
+  // 이상한 id는 홈으로 (스크립트 조각이나 경로 문자가 그대로 쓰이지 않게).
+  assert.deepEqual(parseRoute('#/r/<img src=x>'), { name: 'home' });
+  assert.deepEqual(parseRoute('#/r/../../x'), { name: 'home' });
+});
+
+test('카카오페이 10,000원은 금액 확인, 파싱 실패는 금액 입력', async () => {
+  const { needsAmountCheck, needsAmount } = await load('logic.js');
+  const kp = { source: 'KAKAOPAY', kind: 'PAYMENT', amount: 10000, amount_parsed: 10000, status: 'PENDING_REASON' };
+  assert.equal(needsAmountCheck(kp), true);
+  assert.equal(needsAmountCheck({ ...kp, amount_parsed: 9000 }), false);
+  assert.equal(needsAmountCheck({ ...kp, source: 'HANA_BANK' }), false);
+  assert.equal(needsAmountCheck({ ...kp, status: 'DONE' }), false);
+  assert.equal(needsAmount({ status: 'PARSE_FAILED' }), true);
+  assert.equal(needsAmount({ status: 'PENDING_REASON' }), false);
+});
+
+test('쿠팡 쿠페이 출금은 충전 건너뛰기 버튼 대상', async () => {
+  const { isTopupCandidate } = await load('logic.js');
+  const base = { source: 'HANA_BANK', kind: 'PAYMENT', status: 'PENDING_REASON' };
+  assert.equal(isTopupCandidate({ ...base, merchant: '쿠팡(쿠페이)' }), true);
+  assert.equal(isTopupCandidate({ ...base, merchant: '쿠 페이' }), true);
+  assert.equal(isTopupCandidate({ ...base, merchant: '토스 김가명' }), false);
+  assert.equal(isTopupCandidate({ ...base, source: 'COUPANG', merchant: '쿠팡' }), false);
+});
+
+function sampleList() {
+  return {
+    recent: [
+      { id: 'B', occurred_at: '2026-12-14T14:12:00+09:00', amount: 5000, kind: 'PAYMENT', source: 'HANA_BANK', reason: '', status: 'PENDING_REASON' },
+      { id: 'A', occurred_at: '2026-12-14T14:09:00+09:00', amount: 100, kind: 'PAYMENT', source: 'HANA_BANK', reason: '', status: 'PENDING_REASON' },
+      { id: 'F', occurred_at: '2026-12-14T13:00:00+09:00', amount: 0, kind: 'PAYMENT', source: 'HANA_BANK', reason: '', status: 'PARSE_FAILED' },
+    ],
+    pending: [
+      { id: 'B', occurred_at: '2026-12-14T14:12:00+09:00', amount: 5000, kind: 'PAYMENT', reason: '', status: 'PENDING_REASON' },
+      { id: 'A', occurred_at: '2026-12-14T14:09:00+09:00', amount: 100, kind: 'PAYMENT', reason: '', status: 'PENDING_REASON' },
+    ],
+    failed: [{ id: 'F', occurred_at: '2026-12-14T13:00:00+09:00', amount: 0, kind: 'PAYMENT', reason: '', status: 'PARSE_FAILED' }],
+    summary: { today: 5100, week: 5100, month: 5100 },
+  };
+}
+
+test('미입력 건은 오래된 것부터', async () => {
+  const { nextPendingId } = await load('logic.js');
+  const l = sampleList();
+  assert.equal(nextPendingId(l, null), 'A');
+  assert.equal(nextPendingId(l, 'A'), 'B');
+  assert.equal(nextPendingId({ pending: [] }, null), null);
+});
+
+test('전송 대기 작업이 목록에 바로 보인다 (오프라인 저장)', async () => {
+  const { applyQueue } = await load('logic.js');
+  const ops = [
+    { action: 'update', body: { id: 'A', reason: '송금 테스트', category_id: 'etc' } },
+    { action: 'update', body: { id: 'F', amount: 3000, reason: '' } },
+    { action: 'delete', body: { id: 'B' } },
+    { action: 'create', body: { client_id: 'm1-abc', amount: 4500, reason: '', merchant: '시장', occurred_at: '2026-12-14T15:00:00+09:00' } },
+  ];
+  const v = applyQueue(sampleList(), ops, '2026-12-14T20:00:00+09:00');
+  const a = v.recent.find((t) => t.id === 'A');
+  assert.equal(a.reason, '송금 테스트');
+  assert.equal(a.status, 'DONE');
+  assert.equal(a._queued, true);
+  assert.equal(v.failed.length, 0, '금액을 넣으면 파싱 실패에서 빠진다');
+  assert.equal(v.recent.find((t) => t.id === 'F').status, 'PENDING_REASON');
+  assert.equal(v.recent.some((t) => t.id === 'B'), false);
+  assert.deepEqual(v.pending.map((t) => t.id).sort(), ['F', 'local:m1-abc']);
+  assert.equal(v.recent[0].id, 'local:m1-abc', '새 기록이 시각 순서대로 들어간다');
+  // 원래 목록은 그대로다.
+  assert.equal(sampleList().recent.length, 3);
+});
+
+test('큐 전송: 성공은 지우고, 다시 보낼 오류에서 멈추고, 잘못된 요청은 버린다', async () => {
+  const { flushQueue } = await load('logic.js');
+  const mk = (ops) => {
+    const q = ops.map((o, i) => ({ qid: i + 1, ...o }));
+    return { q, store: { all: async () => q.slice(), remove: async (id) => { const i = q.findIndex((o) => o.qid === id); if (i >= 0) q.splice(i, 1); } } };
+  };
+  const err = (code) => Object.assign(new Error(code), { code });
+
+  let s = mk([{ action: 'update', body: { id: '1' } }, { action: 'update', body: { id: '2' } }, { action: 'update', body: { id: '3' } }]);
+  let calls = [];
+  let r = await flushQueue(s.store, async (a, b) => { calls.push(b.id); if (b.id === '2') throw err('network'); return { ok: true }; });
+  assert.deepEqual(calls, ['1', '2']);
+  assert.equal(r.sent, 1);
+  assert.equal(r.stopped, 'network');
+  assert.deepEqual(s.q.map((o) => o.body.id), ['2', '3'], '보내지 못한 것은 순서대로 남는다');
+
+  s = mk([{ action: 'update', body: { id: '1' } }, { action: 'update', body: { id: '2' } }]);
+  r = await flushQueue(s.store, async (a, b) => { if (b.id === '1') throw err('not_found'); return { ok: true }; });
+  assert.equal(r.sent, 1);
+  assert.equal(r.dropped.length, 1);
+  assert.equal(r.dropped[0].code, 'not_found');
+  assert.equal(s.q.length, 0);
+
+  for (const code of ['unauthorized', 'locked', 'busy', 'internal', 'not_configured']) {
+    s = mk([{ action: 'create', body: { id: 'x' } }]);
+    r = await flushQueue(s.store, async () => { throw err(code); });
+    assert.equal(r.stopped, code);
+    assert.equal(s.q.length, 1, `${code}: 큐에 남는다`);
+  }
+});
+
+test('같은 client_id를 두 번 보내도 서버에는 한 건 (재전송 안전)', async () => {
+  const { newClientId } = await load('logic.js');
+  const { makeEnv } = require('./helpers');
+  const env = makeEnv('2026-12-14T20:00:00+09:00');
+  const id = newClientId(NOW, 'a1b2c3d4e5f6');
+  assert.match(id, /^[A-Za-z0-9_-]{8,64}$/);
+  const body = { client_id: id, amount: 4500, reason: '떡', occurred_at: '2026-12-14T15:00:00+09:00' };
+  const one = env.post({ action: 'create', token: env.tokens.write, ...body });
+  const two = env.post({ action: 'create', token: env.tokens.write, ...body });
+  assert.equal(one.ok, true);
+  assert.equal(two.duplicate, true);
+  assert.equal(one.transaction.id, two.transaction.id);
+});
+
+test('화면 코드는 서버 글자를 HTML로 넣지 않는다', async () => {
+  const fs = require('node:fs');
+  const dir = path.join(__dirname, '..', 'pwa', 'js');
+  for (const f of fs.readdirSync(dir)) {
+    const src = fs.readFileSync(path.join(dir, f), 'utf8');
+    assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/, f);
+  }
+});
+
+test('쓰기 토큰은 주소에 넣지 않는다', async () => {
+  const fs = require('node:fs');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'pwa', 'js', 'api.js'), 'utf8');
+  assert.match(src, /method: 'POST'/);
+  assert.doesNotMatch(src, /[?&]token=/);
+});
+
+test('첫 로드 JS 100KB 이하', async () => {
+  const fs = require('node:fs');
+  const dir = path.join(__dirname, '..', 'pwa', 'js');
+  const total = fs.readdirSync(dir).reduce((s, f) => s + fs.statSync(path.join(dir, f)).size, 0);
+  assert.ok(total <= 100 * 1024, `${total} bytes`);
+});
+
+test('manifest: 이름, standalone, 180px 이상 아이콘', () => {
+  const fs = require('node:fs');
+  const m = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'pwa', 'manifest.webmanifest'), 'utf8'));
+  assert.equal(m.name, '이유 가계부');
+  assert.equal(m.display, 'standalone');
+  assert.ok(m.icons.some((i) => parseInt(i.sizes, 10) >= 180));
+  for (const i of m.icons) assert.ok(fs.existsSync(path.join(__dirname, '..', 'pwa', i.src)), i.src);
+});
+
+test('카테고리 이름: 가운뎃점 없음, 화면 기본값이 시트 초기값과 같다', () => {
+  const fs = require('node:fs');
+  const { loadCore, plain } = require('./helpers');
+  const seed = plain(loadCore().categorySeedRows_()).map((c) => [c.id, c.name]);
+  for (const [, name] of seed) assert.doesNotMatch(name, /·/, name);
+  const src = fs.readFileSync(path.join(__dirname, '..', 'pwa', 'js', 'app.js'), 'utf8');
+  const block = /const DEFAULT_CATS = \[([\s\S]*?)\]\.map/.exec(src)[1];
+  const pwa = [...block.matchAll(/\['([a-z_]+)', '([^']+)'\]/g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(pwa, seed);
+});
+
+test('고정 이유 버튼은 담배와 커피 두 개', async () => {
+  const { QUICK_REASONS } = await load('logic.js');
+  assert.deepEqual(QUICK_REASONS, ['담배', '커피']);
+});

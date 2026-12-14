@@ -1,0 +1,12 @@
+{
+  "name": "iyu-gagyebu",
+  "version": "0.1.0",
+  "private": true,
+  "description": "이유 가계부 1단계: 구글 시트 저장소 API와 파서",
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
