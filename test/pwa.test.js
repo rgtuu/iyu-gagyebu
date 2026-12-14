@@ -218,3 +218,12 @@ test('쿠팡 주문은 이유 없이 DONE (사용자 결정 2026-12-14)', async 
   assert.equal(statusAfterEdit({ source: 'COUPANG', kind: 'PAYMENT', reason: '', status: 'PENDING_REASON' }, false), 'DONE');
   assert.equal(statusAfterEdit({ source: 'HANA_BANK', kind: 'PAYMENT', reason: '', status: 'PENDING_REASON' }, false), 'PENDING_REASON');
 });
+
+test('머니그라피 글꼴 파일은 저장소에 두지 않는다 (재배포 금지)', () => {
+  const fs = require('node:fs');
+  const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [e.name]));
+  const names = walk(path.join(__dirname, '..', 'pwa'));
+  assert.ok(!names.some((n) => /moneygraphy/i.test(n)), names.filter((n) => /moneygraphy/i.test(n)).join());
+  const css = fs.readFileSync(path.join(__dirname, '..', 'pwa', 'app.css'), 'utf8');
+  assert.doesNotMatch(css, /url\([^)]*moneygraphy/i);
+});

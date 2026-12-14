@@ -8,6 +8,7 @@ import {
 } from './logic.js';
 import { call, getConfig, setConfig, isConfigured } from './api.js';
 import { queueStore } from './queue.js';
+import { loadSavedFont, saveFontFile, removeFont, hasFont } from './font.js';
 
 const KEY_CATS = 'gb.categories';
 const DEFAULT_CATS = [
@@ -45,6 +46,23 @@ function h(tag, props, ...kids) {
   }
   return el;
 }
+
+/** 토스페이스 이모지 그림 (img/emoji). 글자가 아니라 장식이라 읽지 않게 둔다. */
+function emoji(name) {
+  return h('img', { class: 'emo', src: `img/emoji/${name}.png`, alt: '', 'aria-hidden': 'true', draggable: false });
+}
+
+function txIcon(t) {
+  if (t.kind === 'DEPOSIT' || t.kind === 'REFUND') return 'moneybag';
+  if (t.source === 'COUPANG') return 'package';
+  if (t.source === 'HANA_BANK') return 'bank';
+  if (t.source === 'MANUAL') return 'pencil';
+  return 'card';
+}
+
+const QUICK_ICON = { 담배: 'cigarette', 커피: 'coffee' };
+// 담배 버튼은 글자 없이 그림만 둔다 (사용자 결정 2026-12-14). 저장되는 이유는 그대로 「담배」다.
+const ICON_ONLY = new Set(['담배']);
 
 function toast(msg, action) {
   document.querySelectorAll('.toast').forEach((t) => t.remove());
@@ -161,33 +179,36 @@ function renderHome() {
   if (!isConfigured()) return setupNeeded();
   const v = view();
   const now = Date.now();
-  const main = h('main', { class: 'page has-fab' },
-    topbar('이유 가계부', null, h('button', { class: 'tb-side link', 'aria-label': '설정', onclick: () => go('#/settings') }, '설정')));
+  const bar = topbar('이유 가계부', null, h('button', { class: 'tb-side link', 'aria-label': '설정', onclick: () => go('#/settings') }, '설정'));
+  bar.classList.add('home');
+  const main = h('main', { class: 'page has-fab' }, bar);
 
   if (!v) {
     main.append(h('p', { class: 'muted center', text: state.listError ? `불러오지 못했어요 (${state.listError})` : '불러오는 중…' }));
   } else {
     const s = v.summary || { today: 0, week: 0, month: 0 };
-    main.append(h('section', { class: 'sums' },
-      sumBox('오늘', s.today), sumBox('이번 주', s.week), sumBox('이번 달', s.month)));
+    const summary = h('section', { class: 'summary' },
+      h('div', { class: 'sum-today' }, h('span', { class: 'sum-l', text: '오늘' }), h('span', { class: 'sum-v', text: won(s.today) })),
+      h('div', { class: 'sum-row' }, sumBox('이번 주', s.week), sumBox('이번 달', s.month)));
+    if (v.pending.length) {
+      const oldest = nextPendingId(v, null);
+      summary.append(h('button', {
+        class: 'card pending',
+        onclick: () => oldest && go(`#/r/${oldest}?chain=1`),
+      }, emoji('memo'), h('span', { class: 'card-title', text: `이유 비어 있음 ${v.pending.length}건` }), h('span', { class: 'card-go', text: '›' })));
+    }
+    main.append(summary);
   }
   const qb = queueBadge();
   if (qb) main.append(qb);
 
   if (v) {
-    if (v.pending.length) {
-      const oldest = nextPendingId(v, null);
-      main.append(h('button', {
-        class: 'card pending',
-        onclick: () => oldest && go(`#/r/${oldest}?chain=1`),
-      }, h('span', { class: 'card-title', text: `이유 비어 있음 ${v.pending.length}건` }), h('span', { class: 'card-go', text: '›' })));
-    }
     const list = h('ul', { class: 'txlist' });
     for (const t of v.failed) list.append(txRow(t, now, true));
     const failedIds = new Set(v.failed.map((t) => t.id));
     for (const t of v.recent) if (!failedIds.has(t.id)) list.append(txRow(t, now, false));
     if (!list.children.length) list.append(h('li', { class: 'muted center pad', text: '아직 기록이 없어요' }));
-    main.append(h('h2', { class: 'sec', text: '최근 기록' }), list);
+    main.append(h('section', { class: 'list-card' }, h('h2', { class: 'sec', text: '최근 기록' }), list));
   }
   main.append(h('button', { class: 'fab', onclick: () => go('#/new') }, '+ 직접 입력'));
   return main;
@@ -200,16 +221,18 @@ function sumBox(label, n) {
 function txRow(t, now, failed) {
   const local = String(t.id).startsWith('local:');
   const kindTag = t.kind === 'TOPUP' ? '충전' : t.kind === 'DEPOSIT' ? '입금' : t.kind === 'REFUND' ? '환불' : '';
-  const noReason = failed ? '금액을 읽지 못했어요' : t.kind === 'TOPUP' ? '충전' : t.kind === 'DEPOSIT' ? '입금' : '이유 없음';
+  const noReason = failed ? '금액을 읽지 못했어요' : t.kind === 'TOPUP' ? '충전' : t.kind === 'DEPOSIT' ? '입금' : ''; // 이유 없는 결제는 빈칸으로 둔다 (사용자 결정 2026-12-14)
   // 쿠팡 주문은 이유 대신 메모(상품명)를 크게 보인다.
   const memoAsReason = !t.reason && t.source === 'COUPANG' && t.memo;
   const reason = t.reason || memoAsReason ? h('span', { class: 'r', text: t.reason || t.memo }) : h('span', { class: 'r none', text: noReason });
   const src = SOURCE_LABEL[t.source] || t.source;
-  const sub = [src, t.merchant !== src ? t.merchant : '', catName(t.category_id), t.reason || memoAsReason ? '' : t.memo].filter(Boolean).join(' / ');
+  // 목록에는 출처(은행 이름)를 빼고 가맹점만 보인다. 가맹점이 없을 때만 출처를 쓴다 (사용자 결정 2026-12-14).
+  const sub = [t.merchant || src, catName(t.category_id), t.reason || memoAsReason ? '' : t.memo].filter(Boolean).join(' / ');
   return h('li', null, h('button', {
     class: 'tx' + (failed ? ' failed' : '') + (t._queued ? ' queued' : ''),
     onclick: () => (local ? toast('아직 보내는 중이라 고칠 수 없어요') : go(`#/r/${t.id}`)),
   },
+  h('span', { class: 'tx-ic' }, emoji(txIcon(t))),
   h('span', { class: 'tx-main' }, reason, h('span', { class: 'sub', text: sub })),
   h('span', { class: 'tx-side' },
     h('span', { class: 'amt' + (t.kind === 'DEPOSIT' || t.kind === 'REFUND' ? ' plus' : ''), text: failed ? '₩?' : won(Math.abs(t.amount)) }),
@@ -266,17 +289,18 @@ function recordForm(tx, route) {
     amountInput.focus();
     amountInput.select();
   });
-  form.append(amountBox);
+  const bubble = h('div', { class: 'bubble' }, h('div', { class: 'amount-row' }, emoji(isNew ? 'pencil' : txIcon(t)), amountBox));
+  form.append(bubble);
   // 카카오페이 1만 원 확인과 금액 없음은 금액 칸을 먼저 열어 두는 것으로만 알린다 (설명 문구 없음).
 
   if (!isNew) {
     const kindTag = t.kind === 'TOPUP' ? ' 충전' : t.kind === 'DEPOSIT' ? ' 입금' : t.kind === 'REFUND' ? ' 환불' : '';
-    form.append(h('dl', { class: 'meta' },
+    bubble.append(h('dl', { class: 'meta' },
       h('div', null, h('dt', { text: '출처' }), h('dd', { text: (SOURCE_LABEL[t.source] || t.source) + kindTag })),
       h('div', null, h('dt', { text: '가맹점' }), h('dd', { text: t.merchant || '–' })),
       h('div', null, h('dt', { text: '시각' }), h('dd', { text: timeLabel(t.occurred_at, Date.now()) }))));
     // 쿠팡 메일처럼 메모가 미리 채워진 건은 보여만 준다.
-    if (t.memo) form.append(h('p', { class: 'memo-line', text: t.memo }));
+    if (t.memo) bubble.append(h('p', { class: 'memo-line', text: t.memo }));
   }
 
   // 이유 칸 하나 (안내 문구 없음)
@@ -289,7 +313,8 @@ function recordForm(tx, route) {
     form.append(h('div', { class: 'quick' }, QUICK_REASONS.map((r) => h('button', {
       type: 'button', class: 'btn quick-btn',
       onclick: () => { reasonInput.value = r; form.requestSubmit(); },
-    }, r))));
+      'aria-label': r,
+    }, QUICK_ICON[r] ? emoji(QUICK_ICON[r]) : null, ICON_ONLY.has(r) ? null : h('span', { text: r })))));
   }
 
   form.append(h('div', { class: 'actions sticky one' }, h('button', { type: 'submit', class: 'btn primary' }, '저장')));
@@ -428,10 +453,37 @@ function renderSettings() {
     h('section', { class: 'box' },
       h('h2', { class: 'sec', text: '단축어가 여는 주소' }),
       h('code', { class: 'code', text: `${host}#/r/<id>` })),
+    fontBox(),
     h('section', { class: 'box' },
       h('h2', { class: 'sec', text: '전송 대기' }),
       h('p', { text: state.ops.length ? `${state.ops.length}건 대기 중` : '대기 중인 작업 없음' }),
       h('button', { class: 'btn', onclick: () => { flush(); toast('보내는 중이에요'); } }, '지금 보내기')));
+}
+
+/** 글꼴: 머니그라피 파일을 이 기기에만 넣는다 (js/font.js). */
+function fontBox() {
+  const has = hasFont();
+  const input = h('input', {
+    type: 'file', 'aria-label': '글꼴 파일',
+    onchange: async () => {
+      const f = input.files && input.files[0];
+      input.value = '';
+      if (!f) return;
+      try {
+        await saveFontFile(f);
+        toast('글꼴을 넣었어요');
+      } catch (e) {
+        toast('글꼴 파일이 아니에요');
+      }
+      render();
+    },
+  });
+  return h('section', { class: 'box' },
+    h('h2', { class: 'sec', text: '글꼴' }),
+    h('p', { text: has ? '머니그라피' : '기본 글꼴' }),
+    h('div', { class: 'actions' + (has ? '' : ' one') },
+      h('label', { class: 'btn file-pick' }, has ? '다른 파일로 바꾸기' : '글꼴 파일 넣기', input),
+      has ? h('button', { class: 'btn', onclick: async () => { await removeFont(); toast('글꼴을 뺐어요'); render(); } }, '빼기') : null));
 }
 
 /* ---------- 라우터 ---------- */
@@ -453,6 +505,7 @@ async function render() {
 }
 
 async function boot() {
+  loadSavedFont();
   await refreshOps();
   window.addEventListener('hashchange', render);
   window.addEventListener('online', flush);
