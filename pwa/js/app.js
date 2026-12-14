@@ -166,9 +166,16 @@ function queueBadge() {
   return h('div', { class: 'banner wait' }, `전송 대기 ${n}건`);
 }
 
+// 홈 위쪽: 제목 글자 없이 설정 톱니바퀴만 둔다. 제목은 화면 낭독기용으로만 남긴다.
+function homeBar() {
+  return h('header', { class: 'topbar home' },
+    h('h1', { class: 'sr-only', text: '가계부' }),
+    h('button', { class: 'gear-btn', 'aria-label': '설정', onclick: () => go('#/settings') }, emoji('gear')));
+}
+
 function setupNeeded() {
   return h('main', { class: 'page' },
-    topbar('가계부'),
+    homeBar(),
     h('section', { class: 'empty' },
       h('button', { class: 'btn primary', onclick: () => go('#/settings') }, '설정 열기')));
 }
@@ -179,9 +186,7 @@ function renderHome() {
   if (!isConfigured()) return setupNeeded();
   const v = view();
   const now = Date.now();
-  const bar = topbar('가계부', null, h('button', { class: 'tb-side link', 'aria-label': '설정', onclick: () => go('#/settings') }, '설정'));
-  bar.classList.add('home');
-  const main = h('main', { class: 'page has-fab' }, bar);
+  const main = h('main', { class: 'page has-fab' }, homeBar());
 
   if (!v) {
     main.append(h('p', { class: 'muted center', text: state.listError ? `불러오지 못했어요 (${state.listError})` : '불러오는 중…' }));
