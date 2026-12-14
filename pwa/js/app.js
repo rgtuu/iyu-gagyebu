@@ -207,8 +207,11 @@ function renderHome() {
   const now = Date.now();
   const main = h('main', { class: 'page has-fab' }, homeBar());
 
-  if (!v) {
-    main.append(h('p', { class: 'muted center', text: state.listError ? `불러오지 못했어요 (${state.listError})` : '불러오는 중…' }));
+  if (!v && !state.listError) {
+    // 목록이 오기 전: 글자 대신 실제 홈과 같은 모양의 회색 뼈대를 먼저 보인다 (FR 스켈레톤 로딩).
+    main.append(...homeSkeleton());
+  } else if (!v) {
+    main.append(h('p', { class: 'muted center', text: `불러오지 못했어요 (${state.listError})` }));
   } else {
     const s = v.summary || { today: 0, week: 0, month: 0 };
     const summary = h('section', { class: 'summary' },
@@ -236,6 +239,27 @@ function renderHome() {
   }
   main.append(h('button', { class: 'fab', onclick: () => go('#/new') }, '+ 직접 입력'));
   return main;
+}
+
+/** 홈 뼈대: 합계 카드와 최근 기록 다섯 줄. pwa/index.html의 첫 화면 뼈대와 같은 모양이다. */
+function homeSkeleton() {
+  const bar = (cls) => h('span', { class: 'sk ' + cls });
+  const rows = h('ul', { class: 'txlist' });
+  for (let i = 0; i < 5; i++) {
+    rows.append(h('li', { class: 'tx sk-row' },
+      h('span', { class: 'sk sk-ic' }),
+      h('span', { class: 'tx-main' }, bar('sk-r'), bar('sk-sub')),
+      h('span', { class: 'tx-side' }, bar('sk-amt'), bar('sk-time'))));
+  }
+  return [
+    h('section', { class: 'summary skeleton', 'aria-busy': 'true' },
+      h('span', { class: 'sr-only', text: '불러오는 중' }),
+      h('div', { class: 'sum-today', 'aria-hidden': 'true' }, bar('sk-label'), bar('sk-today')),
+      h('div', { class: 'sum-row', 'aria-hidden': 'true' },
+        h('div', { class: 'sum' }, bar('sk-small'), bar('sk-mid')),
+        h('div', { class: 'sum' }, bar('sk-small'), bar('sk-mid')))),
+    h('section', { class: 'list-card skeleton', 'aria-hidden': 'true' }, bar('sk-sec'), rows),
+  ];
 }
 
 function sumBox(label, n) {

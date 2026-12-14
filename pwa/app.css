@@ -148,6 +148,33 @@ button { cursor: pointer; touch-action: manipulation; user-select: none; -webkit
 .tx.failed .r.none, .tx.failed .amt { color: var(--warn); font-weight: 600; }
 .tx.queued .sub { color: var(--wait); }
 
+/* 불러오는 동안의 뼈대: 실제 홈과 같은 자리에 회색 칸을 둔다. 움직임 줄이기 설정이면 반짝임을 끈다. */
+.sk {
+  display: block; border-radius: 8px;
+  background: linear-gradient(90deg, var(--chip) 0%, var(--chip) 35%, var(--soft) 50%, var(--chip) 65%, var(--chip) 100%);
+  background-size: 300% 100%;
+  animation: sk-shine 1.4s ease-in-out infinite;
+}
+@keyframes sk-shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) { .sk { animation: none; background: var(--chip); } }
+.skeleton .sk-label { width: 36px; height: 15px; margin: 2px 0; }
+.skeleton .sk-today { width: 148px; height: 28px; margin: 3px 0 2px; border-radius: 10px; }
+.skeleton .sk-small { width: 44px; height: 13px; margin: 2px 0; }
+.skeleton .sk-mid { width: 92px; height: 16px; margin: 3px 0; }
+.skeleton .sk-sec { width: 76px; height: 18px; margin: 2px 22px 9px; }
+.sk-row { cursor: default; }
+.sk-row:active { background: none; }
+.sk-row .sk-ic { flex: none; width: 40px; height: 40px; border-radius: 50%; }
+.sk-row .tx-main, .sk-row .tx-side { gap: 7px; }
+.sk-row .sk-r { width: 56%; height: 16px; }
+.sk-row .sk-sub { width: 34%; height: 12px; }
+.sk-row .sk-amt { width: 64px; height: 16px; }
+.sk-row .sk-time { width: 40px; height: 12px; }
+.sk-row:nth-child(2) .sk-r { width: 44%; }
+.sk-row:nth-child(3) .sk-r { width: 62%; }
+.sk-row:nth-child(4) .sk-r { width: 38%; }
+.sk-row:nth-child(5) .sk-r { width: 50%; }
+
 .fab {
   position: fixed; left: 50%; transform: translateX(-50%);
   bottom: calc(env(safe-area-inset-bottom) + 16px);
