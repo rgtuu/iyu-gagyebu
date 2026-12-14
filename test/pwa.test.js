@@ -227,3 +227,13 @@ test('머니그라피 글꼴 파일은 저장소에 두지 않는다 (재배포 
   const css = fs.readFileSync(path.join(__dirname, '..', 'pwa', 'app.css'), 'utf8');
   assert.doesNotMatch(css, /url\([^)]*moneygraphy/i);
 });
+
+test('메모 표시: 쿠팡 메모 끝의 결제수단은 빼고 상품명만', async () => {
+  const { memoText } = await load('format.js');
+  assert.equal(memoText('갭 라인 슬리퍼, 블랙, 280 / 결제: 쿠페이(쿠페이 머니)'), '갭 라인 슬리퍼, 블랙, 280');
+  assert.equal(memoText('휴지 외 2건 / 결제: 카드 + 쿠페이(쿠페이 머니)'), '휴지 외 2건');
+  assert.equal(memoText('결제: 쿠페이(쿠페이 머니)'), '');
+  assert.equal(memoText('그냥 메모 / 반반'), '그냥 메모 / 반반');
+  assert.equal(memoText(''), '');
+  assert.equal(memoText(undefined), '');
+});

@@ -1,7 +1,7 @@
 // 이유 가계부 PWA: 홈(#/), 기록 입력(#/r/<id>), 직접 입력(#/new), 설정(#/settings).
 // 화면의 모든 글자는 textContent로 넣는다 (사용자 글자와 서버 글자를 HTML로 해석하지 않는다).
 
-import { won, timeLabel, isoKst, parseWonInput } from './format.js';
+import { won, timeLabel, isoKst, parseWonInput, memoText } from './format.js';
 import {
   SOURCE_LABEL, QUICK_REASONS, needsAmountCheck, needsAmount, isTopupCandidate,
   applyQueue, nextPendingId, parseRoute, flushQueue, newClientId,
@@ -223,11 +223,12 @@ function txRow(t, now, failed) {
   const kindTag = t.kind === 'TOPUP' ? '충전' : t.kind === 'DEPOSIT' ? '입금' : t.kind === 'REFUND' ? '환불' : '';
   const noReason = failed ? '금액을 읽지 못했어요' : t.kind === 'TOPUP' ? '충전' : t.kind === 'DEPOSIT' ? '입금' : ''; // 이유 없는 결제는 빈칸으로 둔다 (사용자 결정 2026-12-14)
   // 쿠팡 주문은 이유 대신 메모(상품명)를 크게 보인다.
-  const memoAsReason = !t.reason && t.source === 'COUPANG' && t.memo;
-  const reason = t.reason || memoAsReason ? h('span', { class: 'r', text: t.reason || t.memo }) : h('span', { class: 'r none', text: noReason });
+  const memo = memoText(t.memo);
+  const memoAsReason = !t.reason && t.source === 'COUPANG' && memo;
+  const reason = t.reason || memoAsReason ? h('span', { class: 'r', text: t.reason || memo }) : h('span', { class: 'r none', text: noReason });
   const src = SOURCE_LABEL[t.source] || t.source;
   // 목록에는 출처(은행 이름)를 빼고 가맹점만 보인다. 가맹점이 없을 때만 출처를 쓴다 (사용자 결정 2026-12-14).
-  const sub = [t.merchant || src, catName(t.category_id), t.reason || memoAsReason ? '' : t.memo].filter(Boolean).join(' / ');
+  const sub = [t.merchant || src, catName(t.category_id), t.reason || memoAsReason ? '' : memo].filter(Boolean).join(' / ');
   return h('li', null, h('button', {
     class: 'tx' + (failed ? ' failed' : '') + (t._queued ? ' queued' : ''),
     onclick: () => (local ? toast('아직 보내는 중이라 고칠 수 없어요') : go(`#/r/${t.id}`)),
@@ -300,7 +301,7 @@ function recordForm(tx, route) {
       h('div', null, h('dt', { text: '가맹점' }), h('dd', { text: t.merchant || '–' })),
       h('div', null, h('dt', { text: '시각' }), h('dd', { text: timeLabel(t.occurred_at, Date.now()) }))));
     // 쿠팡 메일처럼 메모가 미리 채워진 건은 보여만 준다.
-    if (t.memo) bubble.append(h('p', { class: 'memo-line', text: t.memo }));
+    if (memoText(t.memo)) bubble.append(h('p', { class: 'memo-line', text: memoText(t.memo) }));
   }
 
   // 이유 칸 하나 (안내 문구 없음)

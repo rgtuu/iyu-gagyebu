@@ -54,3 +54,8 @@ export function parseWonInput(s) {
   const n = Number(digits);
   return n <= 1e12 ? n : null;
 }
+
+/** 화면에 보일 메모: 쿠팡 메모 끝의 「 / 결제: …」는 빼고 상품명만 (사용자 결정 2026-12-14). 시트에는 그대로 둔다. */
+export function memoText(memo) {
+  return String(memo || '').replace(/(^|\s*\/\s*)결제\s*:.*$/s, '').trim();
+}
