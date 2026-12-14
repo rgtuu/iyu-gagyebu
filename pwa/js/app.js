@@ -62,7 +62,7 @@ function txIcon(t) {
 
 const QUICK_ICON = { 담배: 'cigarette', 커피: 'coffee' };
 // 담배 버튼은 글자 없이 그림만 둔다 (사용자 결정 2026-12-14). 저장되는 이유는 그대로 「담배」다.
-const ICON_ONLY = new Set(['담배']);
+const ICON_ONLY = new Set(['담배', '커피']);
 
 function toast(msg, action) {
   document.querySelectorAll('.toast').forEach((t) => t.remove());
