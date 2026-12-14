@@ -3,9 +3,12 @@
  * 시트 저장소, 웹 앱 입구(doPost, doGet), 처음 한 번 실행할 설치 함수가 들어 있다.
  *
  * 편집기에서 직접 실행하는 함수 (README 배포 절차 참고):
+ *   setupAll()                  아래 세 가지를 한 번에 한다. 따로 만든 스크립트면 시트도 새로 만든다
  *   setupSheets()               탭 세 개와 머리글, 카테고리 초기값을 만든다
  *   initTokens()                쓰기 토큰과 읽기 토큰을 스크립트 속성에 만든다 (없을 때만)
  *   installDailyPurgeTrigger()  7일 지난 raw_signals를 매일 지우는 트리거를 건다
+ *   installCoupangMailTrigger() 쿠팡 주문 메일을 10분마다 지메일에서 읽는 트리거를 건다
+ *   pollCoupangMail()           위 트리거가 부른다. 손으로 실행해도 된다
  */
 
 // ---- 실행 환경 함수 (Node 테스트에서는 test/helpers.js가 대신한다) ----
@@ -171,9 +174,42 @@ function doGet(e) {
 
 // ---- 설치 함수 (편집기에서 한 번씩 실행) ----
 
+/**
+ * 처음 한 번 실행한다. 시트 준비, 토큰 만들기, 청소 트리거 걸기를 한 번에 한다.
+ * 시트에 묶이지 않은 스크립트(script.google.com에서 새로 만든 것)면 「이유 가계부 DB」 시트를 새로 만든다.
+ * 여러 번 실행해도 시트와 토큰을 새로 만들지 않는다.
+ */
+function setupAll() {
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('SPREADSHEET_ID');
+  var ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
+  var created = false;
+  if (!ss) {
+    ss = SpreadsheetApp.create('이유 가계부 DB');
+    created = true;
+  }
+  setupSheetsIn_(ss);
+  if (created) removeEmptyDefaultSheet_(ss);
+  initTokens();
+  installDailyPurgeTrigger();
+  installCoupangMailTrigger();
+  console.log('준비 끝. 시트 주소: ' + ss.getUrl());
+}
+
 function setupSheets() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  if (!ss) throw new Error('시트에 묶인 스크립트에서 실행하세요.');
+  if (!ss) throw new Error('시트에 묶인 스크립트에서 실행하세요. 따로 만든 스크립트면 setupAll을 실행하세요.');
+  setupSheetsIn_(ss);
+}
+
+/** 새로 만든 시트에 딸려 온 빈 기본 탭(시트1, Sheet1)을 지운다. */
+function removeEmptyDefaultSheet_(ss) {
+  ss.getSheets().forEach(function (sh) {
+    if (!SCHEMA_[sh.getName()] && sh.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(sh);
+  });
+}
+
+function setupSheetsIn_(ss) {
   PropertiesService.getScriptProperties().setProperty('SPREADSHEET_ID', ss.getId());
 
   Object.keys(SCHEMA_).forEach(function (name) {
@@ -239,4 +275,97 @@ function purgeExpiredRawSignals() {
       r--;
     }
   });
+}
+
+// ---- 쿠팡 주문 메일: 지메일을 직접 읽는다 (사용자 결정 2026-12-14, 단축어 대신) ----
+// 읽기 전용 권한(gmail.readonly)만 쓰려고 GmailApp 대신 고급 서비스 Gmail API를 쓴다 (appsscript.json에 켜 둠).
+
+var COUPANG_MAIL_QUERY_ = 'from:' + COUPANG_SENDER_;
+var COUPANG_MAIL_PROP_ = 'COUPANG_MAIL_AFTER';
+var COUPANG_MAIL_OVERLAP_SEC_ = 60 * 60;
+var COUPANG_MAIL_FIRST_SEC_ = 2 * 24 * 60 * 60;
+
+function installCoupangMailTrigger() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'pollCoupangMail') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('pollCoupangMail').timeBased().everyMinutes(10).create();
+}
+
+/**
+ * 지난번 확인 뒤(1시간 겹치게) 온 쿠팡 메일을 찾아 ingest와 같은 길로 기록한다.
+ * 같은 주문은 주문번호로 한 건만 남고, 「결제하신 내역」 메일은 파서가 무시한다.
+ */
+function pollCoupangMail() {
+  var props = PropertiesService.getScriptProperties();
+  var nowSec = Math.floor(Date.now() / 1000);
+  var last = Number(props.getProperty(COUPANG_MAIL_PROP_)) || (nowSec - COUPANG_MAIL_FIRST_SEC_);
+  var q = COUPANG_MAIL_QUERY_ + ' after:' + (last - COUPANG_MAIL_OVERLAP_SEC_);
+  var ctx = buildCtx_();
+  var pageToken = null;
+  var done = 0;
+  do {
+    var opts = { q: q, maxResults: 50 };
+    if (pageToken) opts.pageToken = pageToken;
+    var list = Gmail.Users.Messages.list('me', opts);
+    (list.messages || []).forEach(function (m) {
+      var res = safeRun_(function () { return ingestGmailMessage_(m.id, ctx); });
+      if (!res || res.ok === false) console.error('coupang mail ' + m.id + ': ' + (res && res.error));
+      done++;
+    });
+    pageToken = list.nextPageToken;
+  } while (pageToken && done < 200);
+  props.setProperty(COUPANG_MAIL_PROP_, String(nowSec));
+}
+
+function ingestGmailMessage_(messageId, ctx) {
+  var msg = Gmail.Users.Messages.get('me', messageId, { format: 'full' });
+  var headers = {};
+  ((msg.payload && msg.payload.headers) || []).forEach(function (h) {
+    headers[String(h.name).toLowerCase()] = h.value;
+  });
+  var text = gmailBodyText_(msg.payload);
+  if (!text) return fail_('bad_raw_text');
+  var req = {
+    action: 'ingest',
+    source_hint: 'coupang_email',
+    raw_text: text.slice(0, MAX_RAW_CHARS_),
+    received_at: new Date(Number(msg.internalDate)).toISOString(),
+    from: headers.from || '',
+    subject: headers.subject || ''
+  };
+  return runLocked_(ctx, function () { return actionIngest_(req, ctx); });
+}
+
+/** 메일 본문: text/plain이 있으면 그것을, 없으면 text/html을 글자로 바꿔 쓴다. */
+function gmailBodyText_(payload) {
+  var plain = null;
+  var html = null;
+  (function walk(part) {
+    if (!part) return;
+    var type = String(part.mimeType || '').toLowerCase();
+    if (part.body && part.body.data && !(part.filename)) {
+      if (type === 'text/plain' && plain === null) plain = decodeGmailPart_(part);
+      if (type === 'text/html' && html === null) html = decodeGmailPart_(part);
+    }
+    (part.parts || []).forEach(walk);
+  })(payload);
+  if (plain && plain.trim()) return plain;
+  return html ? htmlToText_(html) : '';
+}
+
+function decodeGmailPart_(part) {
+  var data = part.body.data;
+  var bytes = typeof data === 'string' ? Utilities.base64DecodeWebSafe(data) : data;
+  var charset = 'UTF-8';
+  (part.headers || []).forEach(function (h) {
+    if (String(h.name).toLowerCase() !== 'content-type') return;
+    var m = /charset="?([^";\s]+)"?/i.exec(String(h.value));
+    if (m) charset = m[1];
+  });
+  try {
+    return Utilities.newBlob(bytes).getDataAsString(charset);
+  } catch (e) {
+    return Utilities.newBlob(bytes).getDataAsString('UTF-8');
+  }
 }

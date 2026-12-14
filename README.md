@@ -28,6 +28,12 @@ npm test
 
 ## 배포 절차 (사용자가 직접 한다)
 
+**폰만으로 올리기:** `https://rgtuu.github.io/iyu-gagyebu/setup/`을 아이폰 사파리로 열면 순서와 복사 버튼이 있다. `apps-script/`를 한 파일로 합친 `pwa/setup/Code.gs.txt`와 `appsscript.json.txt`를 복사해 script.google.com의 새 프로젝트에 붙여 넣고 `setupAll`을 한 번 실행한다. 시트에 묶이지 않은 스크립트라 `setupAll`이 「이유 가계부 DB」 시트를 새로 만든다. `apps-script/`를 고치면 `node tools/build-gas.cjs`로 한 파일을 다시 만든다 (테스트가 최신인지 확인한다).
+
+**쿠팡 주문 메일 (사용자 결정 2026-12-14):** 단축어 대신 서버가 10분마다 지메일에서 `from:noreply@e.coupang.com` 메일을 직접 읽어 ingest와 같은 길로 기록한다 (`pollCoupangMail`, 트리거는 `setupAll`이 건다). 권한을 읽기 전용(`gmail.readonly`)으로 좁히려고 GmailApp 대신 고급 서비스 Gmail API를 쓰며 `appsscript.json`에 켜 두었다. HTML 메일은 `htmlToText_`(`35_mail_text.js`)가 칸마다 한 줄로 푼다.
+
+아래는 시트에 묶인 스크립트로 PC에서 올리는 원래 절차다.
+
 1. **시트 만들기.** 구글 드라이브에서 새 스프레드시트를 만들고 이름을 「이유 가계부 DB」로 바꾼다.
 2. **스크립트 열기.** 시트 메뉴의 확장 프로그램 > Apps Script를 누른다. 시트에 묶인 스크립트가 열린다.
 3. **코드 넣기.** 둘 중 하나를 고른다.

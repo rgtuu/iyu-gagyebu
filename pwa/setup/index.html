@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>이유 가계부 설치</title>
+  <link rel="stylesheet" href="setup.css">
+</head>
+<body>
+<main>
+  <h1>이유 가계부 설치</h1>
+  <p class="muted">아이폰 사파리에서 이 페이지와 구글 Apps Script를 탭 두 개로 열어 두고 오가며 하면 됩니다.</p>
+
+  <h2>1. 서버 올리기</h2>
+  <ol>
+    <li>아래 <b>서버 코드 복사</b>를 누릅니다.
+      <div class="copy"><button id="copy-code" class="btn primary" disabled>서버 코드 복사</button><span id="code-msg" class="muted" aria-live="polite">불러오는 중…</span></div></li>
+    <li>사파리 새 탭에서 <code>script.google.com</code>을 엽니다. 주소창의 <b>가가</b>(또는 페이지 메뉴)에서 <b>데스크탑 웹사이트 요청</b>을 누릅니다.</li>
+    <li><b>새 프로젝트</b>를 누릅니다. 위쪽 「제목 없는 프로젝트」를 눌러 <b>이유 가계부</b>로 바꿉니다.</li>
+    <li>편집기 글자를 길게 눌러 <b>전체 선택</b> 후 <b>붙여넣기</b>합니다. 저장 아이콘(디스크)을 누릅니다.</li>
+    <li>왼쪽 톱니바퀴 <b>프로젝트 설정</b>에서 <b>편집기에서 appsscript.json 매니페스트 파일 표시</b>를 켭니다.
+      <div class="copy"><button id="copy-manifest" class="btn" disabled>설정 파일 복사</button><span id="manifest-msg" class="muted" aria-live="polite"></span></div>
+      왼쪽 <b>편집기</b>(&lt;&gt;)로 돌아가 <code>appsscript.json</code>을 열고, 4번처럼 전체 선택 후 붙여넣고 저장합니다.</li>
+    <li><code>Code.gs</code>를 다시 열고, 위쪽 함수 목록에서 <b>setupAll</b>을 고른 뒤 <b>실행</b>을 누릅니다.</li>
+    <li>권한 창이 뜨면 <b>권한 검토</b> &gt; 내 계정 &gt; <b>고급</b> &gt; <b>이유 가계부(으)로 이동</b> &gt; <b>허용</b>입니다. 내가 만든 스크립트라 「확인되지 않은 앱」 경고가 뜨는 것이 정상입니다. 요청하는 권한은 시트 만들고 고치기, 지메일 읽기(읽기만), 트리거 실행 세 가지입니다.</li>
+    <li>실행 로그에 <b>준비 끝</b>이 나오면 됩니다. 구글 드라이브에 「이유 가계부 DB」 시트가 생깁니다.</li>
+    <li>오른쪽 위 <b>배포</b> &gt; <b>새 배포</b> &gt; 톱니바퀴 &gt; <b>웹 앱</b>. 실행 주체 <b>나</b>, 액세스 권한 <b>모든 사용자</b>로 두고 <b>배포</b>합니다. 나오는 <b>웹 앱 URL</b>을 복사합니다.</li>
+    <li><a href="../#/settings">가계부 설정</a>을 열어 <b>저장소 주소</b>에 붙여넣습니다.</li>
+    <li>Apps Script의 <b>프로젝트 설정</b> 맨 아래 <b>스크립트 속성</b>에서 <code>WRITE_TOKEN</code> 값을 복사해 가계부 설정의 <b>쓰기 토큰</b>에 붙여넣고 <b>연결 점검</b>을 누릅니다. 「연결됐어요」가 나오면 끝입니다. 토큰은 채팅에 붙여넣지 않습니다.</li>
+    <li>홈 화면에 추가한 가계부 앱에서도 10, 11번을 한 번 더 합니다 (사파리와 저장 공간이 따로입니다).</li>
+  </ol>
+  <p class="muted">쿠팡 주문 메일은 서버가 10분마다 지메일에서 직접 읽어 기록합니다. 따로 할 일은 없습니다.</p>
+
+  <h2>2. 하나은행 문자 단축어</h2>
+  <ol>
+    <li>연락처에 <code>1599-1111</code>을 <b>하나은행</b>으로 저장합니다 (이미 있으면 건너뜁니다).</li>
+    <li>단축어 앱 &gt; <b>자동화</b> &gt; <b>+</b> &gt; <b>메시지</b>. 발신자 <b>하나은행</b>을 고르고 <b>즉시 실행</b>을 고릅니다. <b>실행될 때 알림</b>은 끕니다. <b>다음</b> &gt; <b>새로운 빈 단축어</b>.</li>
+    <li><b>텍스트</b> 동작을 넣고, 칸에 변수 <b>단축어 입력</b>을 넣은 뒤 그 변수를 눌러 <b>내용</b>으로 바꿉니다.</li>
+    <li><b>현재 날짜</b>, 이어서 <b>날짜 포맷</b>을 넣습니다. 날짜 포맷을 <b>ISO 8601</b>로, <b>시간 포함</b>을 켭니다.</li>
+    <li><b>URL의 콘텐츠 가져오기</b>를 넣습니다. URL은 웹 앱 URL, 방법 <b>POST</b>, 요청 본문 <b>JSON</b>. 텍스트 항목 다섯 개를 추가합니다.
+      <table>
+        <tr><th>키</th><th>값</th></tr>
+        <tr><td><code>token</code></td><td>쓰기 토큰</td></tr>
+        <tr><td><code>action</code></td><td><code>ingest</code></td></tr>
+        <tr><td><code>source_hint</code></td><td><code>hana_bank</code></td></tr>
+        <tr><td><code>raw_text</code></td><td>변수 <b>텍스트</b> (3번)</td></tr>
+        <tr><td><code>received_at</code></td><td>변수 <b>포맷된 날짜</b> (4번)</td></tr>
+      </table></li>
+    <li><b>사전에서 값 가져오기</b>를 두 번 넣습니다. 하나는 키 <code>status</code>, 하나는 키 <code>id</code>, 둘 다 사전은 <b>URL의 콘텐츠</b>입니다.</li>
+    <li><b>만약</b>을 넣습니다. 조건은 status 값이 <b>다음으로 시작함</b> <code>P</code>입니다 (이유가 비었거나 읽기 실패한 기록만 엽니다. 입금, 충전, 쿠팡은 열지 않습니다).</li>
+    <li>만약 안에 <b>URL 열기</b>를 넣고 주소를 <code id="open-url"></code> 뒤에 변수 <b>id</b> 값을 붙인 것으로 둡니다.</li>
+    <li>저장한 뒤, 1원이라도 결제해 문자가 오면 가계부 입력 화면이 열리는지 봅니다.</li>
+  </ol>
+  <p class="muted">인터넷이 안 되어 단축어가 실패하면 그 문자는 기록되지 않습니다. 그때는 가계부의 직접 입력으로 적습니다.</p>
+
+  <textarea id="code" readonly aria-label="서버 코드"></textarea>
+  <textarea id="manifest" readonly aria-label="설정 파일"></textarea>
+</main>
+<script src="setup.js"></script>
+</body>
+</html>
