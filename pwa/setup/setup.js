@@ -2,8 +2,6 @@
 // iOS 사파리는 버튼을 누른 순간에만 복사를 허락하므로 누르기 전에 글자를 받아 둔다.
 'use strict';
 
-document.getElementById('open-url').textContent = new URL('../#/r/', location.href).href;
-
 function setup(btnId, msgId, areaId, file, label) {
   const btn = document.getElementById(btnId);
   const msg = document.getElementById(msgId);
