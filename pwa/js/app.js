@@ -166,10 +166,10 @@ function queueBadge() {
   return h('div', { class: 'banner wait' }, `전송 대기 ${n}건`);
 }
 
-// 홈 위쪽: 제목 글자 없이 설정 톱니바퀴만 둔다. 제목은 화면 낭독기용으로만 남긴다.
+// 홈 위쪽: 왼쪽에 아이콘과 같은 파란 원화 기호, 오른쪽에 설정 톱니바퀴.
 function homeBar() {
   return h('header', { class: 'topbar home' },
-    h('h1', { class: 'sr-only', text: '가계부' }),
+    h('h1', { class: 'home-mark' }, h('img', { class: 'won-mark', src: 'img/won-mark.png', alt: '가계부', width: '32', height: '26' })),
     h('button', { class: 'gear-btn', 'aria-label': '설정', onclick: () => go('#/settings') }, emoji('gear')));
 }
 
