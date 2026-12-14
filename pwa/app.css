@@ -75,7 +75,7 @@ button { cursor: pointer; touch-action: manipulation; user-select: none; -webkit
 .tb-side { justify-self: start; min-width: 44px; }
 .topbar > :last-child { justify-self: end; }
 .topbar.home { display: flex; justify-content: space-between; padding: 0; }
-.home-mark { margin: 0 0 0 4px; line-height: 0; }
+.home-mark { margin: 0 0 0 -2px; line-height: 0; }
 .won-mark { display: block; width: auto; height: 26px; pointer-events: none; -webkit-user-drag: none; }
 .gear-btn {
   display: grid; place-items: center; width: 44px; height: 44px; margin-right: -6px;
