@@ -212,3 +212,9 @@ test('고정 이유 버튼은 담배와 커피 두 개', async () => {
   const { QUICK_REASONS } = await load('logic.js');
   assert.deepEqual(QUICK_REASONS, ['담배', '커피']);
 });
+
+test('쿠팡 주문은 이유 없이 DONE (사용자 결정 2026-12-14)', async () => {
+  const { statusAfterEdit } = await load('logic.js');
+  assert.equal(statusAfterEdit({ source: 'COUPANG', kind: 'PAYMENT', reason: '', status: 'PENDING_REASON' }, false), 'DONE');
+  assert.equal(statusAfterEdit({ source: 'HANA_BANK', kind: 'PAYMENT', reason: '', status: 'PENDING_REASON' }, false), 'PENDING_REASON');
+});

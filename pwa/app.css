@@ -62,7 +62,7 @@ button { cursor: pointer; }
 }
 .card.pending { background: var(--accent); color: #fff; }
 .card-title { font-weight: 700; font-size: 18px; white-space: nowrap; }
-.card-go { font-size: 14px; opacity: .9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-go { font-size: 22px; opacity: .9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .sec { font-size: 14px; color: var(--muted); font-weight: 600; margin: 18px 4px 6px; }
 

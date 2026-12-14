@@ -69,7 +69,8 @@ test('쿠팡 메일: 같은 주문번호면 본문이 조금 달라도 1건', ()
   assert.equal(tx.dedupe_key, 'coupang:2100012345678');
   assert.equal(tx.memo, '가짜 생수 2L x 12 외 1건 / 결제: 쿠페이(쿠페이 머니)');
   assert.equal(tx.reason, '');
-  assert.equal(tx.status, 'PENDING_REASON');
+  assert.equal(tx.status, 'DONE', '쿠팡 주문은 이유를 묻지 않음');
+  assert.equal(a.skip, true, '단축어가 입력 화면을 열지 않음');
 });
 
 test('memo: 사용자가 update로 고치고 비울 수 있음, 200자 넘으면 거절, 하나은행은 빈 메모', () => {
@@ -78,7 +79,7 @@ test('memo: 사용자가 update로 고치고 비울 수 있음, 200자 넘으면
   const { id } = ingest(env, COUPANG);
   const u = env.post({ token: w, action: 'update', id, memo: '생수랑 물티슈' });
   assert.equal(u.transaction.memo, '생수랑 물티슈');
-  assert.equal(u.transaction.status, 'PENDING_REASON', '메모만으로는 DONE이 되지 않음');
+  assert.equal(u.transaction.status, 'DONE', '쿠팡은 이유 없이 DONE');
   assert.equal(env.post({ token: w, action: 'update', id, memo: '' }).transaction.memo, '');
   assert.equal(env.post({ token: w, action: 'update', id, memo: 'x'.repeat(201) }).error, 'bad_memo');
   const h = ingest(env, HANA_OUT);

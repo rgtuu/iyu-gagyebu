@@ -37,6 +37,7 @@ export function statusAfterEdit(tx, amountGiven) {
   if (tx.status === 'PARSE_FAILED' && !amountGiven) return 'PARSE_FAILED';
   if (tx.reason && String(tx.reason).trim()) return 'DONE';
   if (tx.kind === 'TOPUP' || tx.kind === 'DEPOSIT') return 'DONE';
+  if (tx.source === 'COUPANG') return 'DONE';
   return 'PENDING_REASON';
 }
 

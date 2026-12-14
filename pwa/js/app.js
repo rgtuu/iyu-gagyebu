@@ -145,15 +145,13 @@ function backBtn(label = '‹ 홈') {
 function queueBadge() {
   const n = state.ops.length;
   if (!n) return null;
-  return h('div', { class: 'banner wait' }, `전송 대기 ${n}건`, h('small', { text: navigator.onLine ? ' 보내는 중이에요' : ' 연결되면 자동으로 보내요' }));
+  return h('div', { class: 'banner wait' }, `전송 대기 ${n}건`);
 }
 
 function setupNeeded() {
   return h('main', { class: 'page' },
     topbar('이유 가계부'),
     h('section', { class: 'empty' },
-      h('p', { class: 'big', text: '처음 한 번 연결이 필요해요' }),
-      h('p', { text: '설정에서 저장소 주소와 쓰기 토큰을 붙여 넣어 주세요.' }),
       h('button', { class: 'btn primary', onclick: () => go('#/settings') }, '설정 열기')));
 }
 
@@ -182,7 +180,7 @@ function renderHome() {
       main.append(h('button', {
         class: 'card pending',
         onclick: () => oldest && go(`#/r/${oldest}?chain=1`),
-      }, h('span', { class: 'card-title', text: `이유 비어 있음 ${v.pending.length}건` }), h('span', { class: 'card-go', text: '오래된 것부터 적기 ›' })));
+      }, h('span', { class: 'card-title', text: `이유 비어 있음 ${v.pending.length}건` }), h('span', { class: 'card-go', text: '›' })));
     }
     const list = h('ul', { class: 'txlist' });
     for (const t of v.failed) list.append(txRow(t, now, true));
@@ -202,10 +200,12 @@ function sumBox(label, n) {
 function txRow(t, now, failed) {
   const local = String(t.id).startsWith('local:');
   const kindTag = t.kind === 'TOPUP' ? '충전' : t.kind === 'DEPOSIT' ? '입금' : t.kind === 'REFUND' ? '환불' : '';
-  const noReason = failed ? '금액을 읽지 못했어요' : t.kind === 'TOPUP' ? '충전 (소비 아님)' : t.kind === 'DEPOSIT' ? '입금' : '이유 없음';
-  const reason = t.reason ? h('span', { class: 'r', text: t.reason }) : h('span', { class: 'r none', text: noReason });
+  const noReason = failed ? '금액을 읽지 못했어요' : t.kind === 'TOPUP' ? '충전' : t.kind === 'DEPOSIT' ? '입금' : '이유 없음';
+  // 쿠팡 주문은 이유 대신 메모(상품명)를 크게 보인다.
+  const memoAsReason = !t.reason && t.source === 'COUPANG' && t.memo;
+  const reason = t.reason || memoAsReason ? h('span', { class: 'r', text: t.reason || t.memo }) : h('span', { class: 'r none', text: noReason });
   const src = SOURCE_LABEL[t.source] || t.source;
-  const sub = [src, t.merchant !== src ? t.merchant : '', catName(t.category_id), t.reason ? '' : t.memo].filter(Boolean).join(' / ');
+  const sub = [src, t.merchant !== src ? t.merchant : '', catName(t.category_id), t.reason || memoAsReason ? '' : t.memo].filter(Boolean).join(' / ');
   return h('li', null, h('button', {
     class: 'tx' + (failed ? ' failed' : '') + (t._queued ? ' queued' : ''),
     onclick: () => (local ? toast('아직 보내는 중이라 고칠 수 없어요') : go(`#/r/${t.id}`)),
@@ -245,6 +245,8 @@ function recordForm(tx, route) {
   const amountCheck = !isNew && needsAmountCheck(t);
   const amountMissing = !isNew && needsAmount(t);
   const amountOpen = isNew || amountCheck || amountMissing;
+  // 쿠팡 주문은 이유 칸을 두지 않는다 (사용자 결정 2026-12-14).
+  const askReason = isNew || t.source !== 'COUPANG';
 
   const form = h('form', { class: 'record', autocomplete: 'off' });
 
@@ -265,11 +267,7 @@ function recordForm(tx, route) {
     amountInput.select();
   });
   form.append(amountBox);
-  if (amountCheck) form.append(h('p', { class: 'warn', text: '실제 결제 금액을 확인해 주세요' }), h('p', { class: 'hint', text: '카카오페이 머니가 모자라면 1만 원이 충전되어 실제 결제보다 클 수 있어요.' }));
-  if (amountMissing) form.append(h('p', { class: 'warn', text: '문자에서 금액을 읽지 못했어요. 금액을 넣어 주세요.' }));
-  if (!isNew && t.amount_parsed !== null && t.amount_parsed !== undefined && Math.abs(t.amount) !== t.amount_parsed) {
-    form.append(h('p', { class: 'hint', text: `문자 금액 ${won(t.amount_parsed)}에서 고친 값이에요` }));
-  }
+  // 카카오페이 1만 원 확인과 금액 없음은 금액 칸을 먼저 열어 두는 것으로만 알린다 (설명 문구 없음).
 
   if (!isNew) {
     const kindTag = t.kind === 'TOPUP' ? ' 충전' : t.kind === 'DEPOSIT' ? ' 입금' : t.kind === 'REFUND' ? ' 환불' : '';
@@ -282,15 +280,17 @@ function recordForm(tx, route) {
   }
 
   // 이유 칸 하나 (안내 문구 없음)
-  const reasonInput = h('input', {
+  const reasonInput = askReason ? h('input', {
     class: 'field reason', maxLength: 200, value: t.reason || '', enterkeyhint: 'done', 'aria-label': '이유',
-  });
-  form.append(labeled('이유', reasonInput));
-  // 고정 버튼: 누르면 이유가 들어가고 바로 저장된다.
-  form.append(h('div', { class: 'quick' }, QUICK_REASONS.map((r) => h('button', {
-    type: 'button', class: 'btn quick-btn',
-    onclick: () => { reasonInput.value = r; form.requestSubmit(); },
-  }, r))));
+  }) : null;
+  if (reasonInput) {
+    form.append(labeled('이유', reasonInput));
+    // 고정 버튼: 누르면 이유가 들어가고 바로 저장된다.
+    form.append(h('div', { class: 'quick' }, QUICK_REASONS.map((r) => h('button', {
+      type: 'button', class: 'btn quick-btn',
+      onclick: () => { reasonInput.value = r; form.requestSubmit(); },
+    }, r))));
+  }
 
   form.append(h('div', { class: 'actions sticky one' }, h('button', { type: 'submit', class: 'btn primary' }, '저장')));
 
@@ -318,7 +318,7 @@ function recordForm(tx, route) {
 
   // 금액 칸의 Enter는 이유 칸으로, 이유 칸의 Enter는 저장 (R-UI-05)
   amountInput.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); reasonInput.focus(); }
+    if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); if (reasonInput) reasonInput.focus(); else form.requestSubmit(); }
   });
 
   form.addEventListener('submit', async (ev) => {
@@ -329,7 +329,7 @@ function recordForm(tx, route) {
       amountInput.focus();
       return;
     }
-    const body = { reason: reasonInput.value.trim() };
+    const body = reasonInput ? { reason: reasonInput.value.trim() } : {};
     if (isNew) {
       Object.assign(body, { client_id: newClientId(Date.now(), randomHex()), amount, occurred_at: isoKst(Date.now()) });
       await enqueue('create', body);
@@ -349,7 +349,7 @@ function recordForm(tx, route) {
   // 포커스 (R-UI-02, R-UI-07, R-UI-09). iOS가 키보드를 막으면 입력란을 한 번 탭하면 된다.
   requestAnimationFrame(() => {
     const target = amountOpen ? amountInput : reasonInput;
-    target.focus();
+    if (target) target.focus();
     if (amountCheck) amountInput.select();
   });
   return page;
@@ -396,8 +396,8 @@ function nextAfter(id) {
 
 function renderSettings() {
   const cfg = getConfig();
-  const urlIn = h('input', { class: 'field', type: 'url', placeholder: 'https://script.google.com/macros/s/…/exec', value: cfg.url, autocapitalize: 'off', spellcheck: false });
-  const tokIn = h('input', { class: 'field', type: 'password', placeholder: '쓰기 토큰 붙여 넣기', value: cfg.token, autocapitalize: 'off', spellcheck: false, autocomplete: 'off' });
+  const urlIn = h('input', { class: 'field', type: 'url', value: cfg.url, autocapitalize: 'off', spellcheck: false });
+  const tokIn = h('input', { class: 'field', type: 'password', value: cfg.token, autocapitalize: 'off', spellcheck: false, autocomplete: 'off' });
   const result = h('p', { class: 'hint', 'aria-live': 'polite' });
   const host = location.origin + location.pathname;
 
@@ -419,21 +419,15 @@ function renderSettings() {
   return h('main', { class: 'page' },
     topbar('설정', backBtn()),
     h('section', { class: 'box' },
-      labeled('저장소 주소 (웹 앱 URL)', urlIn),
+      labeled('저장소 주소', urlIn),
       labeled('쓰기 토큰', tokIn),
-      h('p', { class: 'hint', text: '토큰은 이 기기에만 저장돼요. 주소창에는 절대 넣지 않아요.' }),
       h('div', { class: 'actions' },
         h('button', { class: 'btn', onclick: () => { setConfig({ url: urlIn.value, token: tokIn.value }); toast('저장했어요'); } }, '저장'),
         h('button', { class: 'btn primary', onclick: () => { setConfig({ url: urlIn.value, token: tokIn.value }); check(); } }, '연결 점검')),
       result),
     h('section', { class: 'box' },
       h('h2', { class: 'sec', text: '단축어가 여는 주소' }),
-      h('p', { class: 'hint', text: '단축어는 ingest 응답의 id로 아래 주소를 열면 돼요.' }),
-      h('code', { class: 'code', text: `${host}#/r/<id>` }),
-      h('p', { class: 'hint', text: '응답에 skip이 있으면(쿠페이 충전) 열지 않아요.' })),
-    h('section', { class: 'box' },
-      h('h2', { class: 'sec', text: 'Safari와 홈 화면 앱' }),
-      h('p', { class: 'hint', text: '단축어가 연 주소는 Safari에서 열릴 수 있어요. Safari와 홈 화면 앱은 저장 공간이 따로라서 두 곳 모두에서 토큰을 한 번씩 넣어 주세요.' })),
+      h('code', { class: 'code', text: `${host}#/r/<id>` })),
     h('section', { class: 'box' },
       h('h2', { class: 'sec', text: '전송 대기' }),
       h('p', { text: state.ops.length ? `${state.ops.length}건 대기 중` : '대기 중인 작업 없음' }),

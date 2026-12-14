@@ -70,7 +70,7 @@ button { cursor: pointer; }
 }
 .card.pending { background: var(--accent); color: #fff; }
 .card-title { font-weight: 700; font-size: 18px; white-space: nowrap; }
-.card-go { font-size: 14px; opacity: .9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-go { font-size: 22px; opacity: .9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .sec { font-size: 14px; color: var(--muted); font-weight: 600; margin: 18px 4px 6px; }
 
@@ -254,14 +254,11 @@ body.pv { background: #d9d6cf; }
 <body class="pv">
 <header class="pv-head">
   <h1>이유 가계부 디자인 미리보기</h1>
-  <p>가짜 데이터로 그린 화면이에요. 버튼을 눌러 볼 수 있어요.</p>
   <nav class="pv-tabs" id="tabs"></nav>
 </header>
 <div class="pv-stage">
   <div class="phone" id="phone"></div>
   <div class="pv-nav" id="nav"></div>
-  <div class="pv-cap" id="cap"></div>
-  <div class="pv-note" id="note"></div>
 </div>
 <script>
 'use strict';
@@ -286,8 +283,8 @@ const SMS = '[Web발신]\n하나,12/14 17:42\n999-******-00000\n출금4,800원\n
 const LIST = [
   { fail: true, sub: '하나은행', t: '오늘 18:30' },
   { go: 'record', none: '이유 없음', sub: '하나은행 / 메가커피', amt: 4800, t: '오늘 17:42', coffee: true },
-  { none: '충전 (소비 아님)', sub: '쿠팡', amt: 100000, t: '충전 오늘 15:00' },
-  { go: 'coupang', none: '이유 없음', sub: '쿠팡 / 가짜 생수 2L x 12 외 1건 / 결제: 쿠페이(쿠페이 머니)', amt: 11610, t: '오늘 14:55' },
+  { none: '충전', sub: '쿠팡', amt: 100000, t: '충전 오늘 15:00' },
+  { go: 'coupang', r: '가짜 생수 2L x 12 외 1건 / 결제: 쿠페이(쿠페이 머니)', sub: '쿠팡', amt: 11610, t: '오늘 14:55' },
   { go: 'kakao', none: '이유 없음', sub: '카카오페이', amt: 10000, t: '오늘 14:15' },
   { none: '입금', sub: '하나은행', amt: 100, plus: true, t: '입금 오늘 14:12' },
   { go: 'record', none: '이유 없음', sub: '하나은행 / 토스', amt: 100, t: '오늘 14:09' },
@@ -308,7 +305,7 @@ const back = (label = '‹ 홈') => h('button', { class: 'tb-side link', onclick
 
 /* ---------- 홈 ---------- */
 function home(o = {}) {
-  const pending = o.saved ? 3 : 4;
+  const pending = o.saved ? 2 : 3;
   const list = h('ul', { class: 'txlist' }, LIST.map((t) => {
     const done = o.saved && t.coffee;
     const reason = done ? '퇴근길 커피' : t.r;
@@ -325,9 +322,9 @@ function home(o = {}) {
     topbar('이유 가계부', null, h('button', { class: 'tb-side link', onclick: () => show('settings') }, '설정')),
     h('section', { class: 'sums' }, [['오늘', 31010], ['이번 주', 31010], ['이번 달', 82010]].map(([l, v]) =>
       h('div', { class: 'sum' }, h('span', { class: 'sum-l', text: l }), h('span', { class: 'sum-v', text: won(v) })))),
-    o.wait ? h('div', { class: 'banner wait' }, '전송 대기 1건', h('small', { text: ' 연결되면 자동으로 보내요' })) : null,
+    o.wait ? h('div', { class: 'banner wait' }, '전송 대기 1건') : null,
     h('button', { class: 'card pending', onclick: () => show('record') },
-      h('span', { class: 'card-title', text: `이유 비어 있음 ${pending}건` }), h('span', { class: 'card-go', text: '오래된 것부터 적기 ›' })),
+      h('span', { class: 'card-title', text: `이유 비어 있음 ${pending}건` }), h('span', { class: 'card-go', text: '›' })),
     h('h2', { class: 'sec', text: '최근 기록' }), list)];
 }
 
@@ -339,19 +336,20 @@ function record(o) {
   const box = h('div', { class: 'amount-box' + (o.editAmount ? ' editing' : '') }, amtShow, amtIn);
   amtShow.onclick = () => { box.classList.add('editing'); amtIn.focus(); amtIn.select(); };
   form.append(box);
-  if (o.warn) form.append(h('p', { class: 'warn', text: o.warn }));
-  if (o.hint) form.append(h('p', { class: 'hint', text: o.hint }));
   if (o.meta) form.append(h('dl', { class: 'meta' }, o.meta.map(([k, v]) => h('div', null, h('dt', { text: k }), h('dd', { text: v })))));
   if (o.memo) form.append(h('p', { class: 'memo-line', text: o.memo }));
-  let reason;
-  if (o.typing === undefined) reason = h('input', { class: 'field reason', value: o.reason || '' });
+  let reason = null;
+  if (o.noReason) { /* 쿠팡: 이유 칸 없음 */ }
+  else if (o.typing === undefined) reason = h('input', { class: 'field reason', value: o.reason || '' });
   else {
     reason = h('div', { class: 'field reason', style: o.focus ? 'outline:2px solid var(--accent);outline-offset:1px' : '' });
     if (o.focus) reason.append(h('span', { class: 'typing' }));
     if (o.typing) reason.append(h('span', { text: o.typing }));
   }
-  form.append(h('label', { class: 'lab' }, h('span', { class: 'label', text: '이유' }), reason));
-  form.append(h('div', { class: 'quick' }, ['담배', '커피'].map((r) => h('button', { type: 'button', class: 'btn quick-btn', onclick: () => { if (reason.tagName === 'INPUT') reason.value = r; savedThenHome(); } }, r))));
+  if (reason) {
+    form.append(h('label', { class: 'lab' }, h('span', { class: 'label', text: '이유' }), reason));
+    form.append(h('div', { class: 'quick' }, ['담배', '커피'].map((r) => h('button', { type: 'button', class: 'btn quick-btn', onclick: () => { if (reason.tagName === 'INPUT') reason.value = r; savedThenHome(); } }, r))));
+  }
   form.append(h('div', { class: 'actions sticky one' }, h('button', { type: 'submit', class: 'btn primary' }, '저장')));
   if (!o.manual) form.append(h('button', { type: 'button', class: 'btn danger' }, '삭제'));
   return [h('main', { class: 'page' }, topbar(o.title, back(o.backLabel)), form)];
@@ -361,11 +359,10 @@ const coffee = (extra) => record(Object.assign({
   title: '기록', amount: 4800, meta: [['출처', '하나은행'], ['가맹점', '메가커피'], ['시각', '오늘 17:42']],
 }, extra));
 const kakao = () => record({
-  title: '기록', amount: 10000, editAmount: true, warn: '실제 결제 금액을 확인해 주세요',
-  hint: '카카오페이 머니가 모자라면 1만 원이 충전되어 실제 결제보다 클 수 있어요.',
+  title: '기록', amount: 10000, editAmount: true,
   meta: [['출처', '카카오페이'], ['가맹점', '카카오페이'], ['시각', '오늘 14:15']],
 });
-const coupang = () => record({ title: '기록', amount: 11610, meta: [['출처', '쿠팡'], ['가맹점', '쿠팡'], ['시각', '오늘 14:55']], memo: '가짜 생수 2L x 12 외 1건 / 결제: 쿠페이(쿠페이 머니)' });
+const coupang = () => record({ title: '기록', amount: 11610, meta: [['출처', '쿠팡'], ['가맹점', '쿠팡'], ['시각', '오늘 14:55']], memo: '가짜 생수 2L x 12 외 1건 / 결제: 쿠페이(쿠페이 머니)', noReason: true });
 const manual = () => record({ title: '직접 입력', amount: null, editAmount: true, manual: true });
 
 /* ---------- 설정 ---------- */
@@ -373,17 +370,12 @@ function settings() {
   const lab = (l, el) => h('label', { class: 'lab' }, h('span', { class: 'label', text: l }), el);
   return [h('main', { class: 'page' }, topbar('설정', back()),
     h('section', { class: 'box' },
-      lab('저장소 주소 (웹 앱 URL)', h('input', { class: 'field', value: 'https://script.google.com/macros/s/가짜주소/exec' })),
+      lab('저장소 주소', h('input', { class: 'field', value: 'https://script.google.com/macros/s/가짜주소/exec' })),
       lab('쓰기 토큰', h('input', { class: 'field', type: 'password', value: 'xxxxxxxxxxxxxxxxxxxxxxxx' })),
-      h('p', { class: 'hint', text: '토큰은 이 기기에만 저장돼요. 주소창에는 절대 넣지 않아요.' }),
       h('div', { class: 'actions' }, h('button', { class: 'btn' }, '저장'), h('button', { class: 'btn primary' }, '연결 점검')),
       h('p', { class: 'hint', text: '연결됐어요 (812ms, 카테고리 11개)' })),
     h('section', { class: 'box' }, h('h2', { class: 'sec', text: '단축어가 여는 주소' }),
-      h('p', { class: 'hint', text: '단축어는 ingest 응답의 id로 아래 주소를 열면 돼요.' }),
-      h('code', { class: 'code', text: 'https://아이디.github.io/저장소/#/r/<id>' }),
-      h('p', { class: 'hint', text: '응답에 skip이 있으면(쿠페이 충전) 열지 않아요.' })),
-    h('section', { class: 'box' }, h('h2', { class: 'sec', text: 'Safari와 홈 화면 앱' }),
-      h('p', { class: 'hint', text: '단축어가 연 주소는 Safari에서 열릴 수 있어요. Safari와 홈 화면 앱은 저장 공간이 따로라서 두 곳 모두에서 토큰을 한 번씩 넣어 주세요.' })),
+      h('code', { class: 'code', text: 'https://아이디.github.io/저장소/#/r/<id>' })),
     h('section', { class: 'box' }, h('h2', { class: 'sec', text: '전송 대기' }), h('p', { text: '대기 중인 작업 없음' }), h('button', { class: 'btn' }, '지금 보내기')))];
 }
 
@@ -409,38 +401,30 @@ const toast = (msg, btn) => h('div', { class: 'toast' }, h('span', { text: msg }
 const wall = () => h('div', { class: 'wall' }, h('div', { class: 'icons' }, Array.from({ length: 24 }, () => h('i'))));
 const FLOW = [
   {
-    cap: ['1. 결제하면 하나은행 문자가 와요', '메가커피에서 4,800원을 결제했어요. 1599-1111에서 출금 문자가 와요. 폰을 쓰는 중이면 화면 위에 알림이 떠요.'],
     build: () => ({ cls: '', light: true, kids: [wall(), notif('msg', '1599-1111', SMS, 54)] }),
   },
   {
-    cap: ['2. 단축어 자동화가 문자를 서버로 보내요', '「메시지를 받을 때」 자동화가 바로 실행돼요. 문자 원문을 저장소로 보내고 1~2초 안에 기록 번호(id)를 돌려받아요. 이 알림은 자동화의 「실행 시 알림」을 켰을 때만 보여요.',
-      '쿠페이 충전 문자는 서버가 충전으로 저장하고 여기서 끝나요. 입력 화면을 열지 않아요.'],
     build: () => ({ cls: '', light: true, kids: [wall(), notif('msg', '1599-1111', SMS, 140, true), notif('sc', '단축어', '자동화 실행 중: 이유 가계부 기록', 54)] }),
   },
   {
-    cap: ['3. 그 기록의 입력 화면이 열려요', '단축어가 #/r/<id> 주소를 열어요. 금액과 가맹점과 시각이 채워져 있고 이유 칸 하나에 커서가 가 있어요.',
-      '단축어가 연 주소는 Safari로 열려요. iOS가 키보드를 자동으로 못 올리면 이유 칸을 한 번 누르면 돼요.'],
     build: () => ({ cls: 'kbd', kids: [h('div', { class: 'screen' }, coffee({ typing: '', focus: true })), keyboard()] }),
   },
   {
-    cap: ['4. 이유를 적고 저장해요', '「퇴근길 커피」만 적고 저장(또는 키보드의 완료)을 눌렀어요. 0.5초 동안 확인 표시가 떠요.',
-      '카테고리는 묻지 않아요. 일주일마다 Claude가 기록을 보고 묶어서 보고해요.'],
     build: () => ({ cls: 'safari', kids: [h('div', { class: 'screen' }, coffee({ typing: '퇴근길 커피' })), savedOverlay(), safariBar()] }),
   },
   {
-    cap: ['5. 홈으로 돌아와요', '방금 기록에 이유가 들어갔고 미입력이 3건으로 줄었어요. 아래 알림의 「다음 미입력 건」을 누르면 남은 것을 이어서 적어요.'],
-    build: () => ({ cls: 'safari', kids: [h('div', { class: 'screen' }, home({ saved: true })), h('button', { class: 'fab', onclick: () => show('manual') }, '+ 직접 입력'), toast('이유 비어 있음 3건', '다음 미입력 건'), safariBar()] }),
+    build: () => ({ cls: 'safari', kids: [h('div', { class: 'screen' }, home({ saved: true })), h('button', { class: 'fab', onclick: () => show('manual') }, '+ 직접 입력'), toast('이유 비어 있음 2건', '다음 미입력 건'), safariBar()] }),
   },
 ];
 
 const TABS = {
   flow: { name: '결제 흐름' },
-  home: { name: '홈', cap: ['홈', '위는 오늘과 이번 주(월요일부터)와 이번 달 소비 합계예요. 초록 카드를 누르면 이유가 빈 기록을 오래된 것부터 차례로 열어요.', '빨간 줄은 문자에서 금액을 읽지 못한 기록이에요. 충전과 입금은 소비가 아니라서 이유를 묻지 않아요. 카테고리는 주간 보고 뒤에 붙어요.'] },
-  record: { name: '입력', cap: ['기록 입력', '목록에서 기록을 누르거나 단축어가 열면 나오는 화면이에요. 이유 칸 하나만 적고 저장하면 끝이에요. 「담배」나 「커피」는 버튼 한 번으로 저장돼요.', '금액이 틀렸으면 금액 숫자를 누르면 고칠 수 있어요.'] },
-  coupang: { name: '쿠팡', cap: ['쿠팡 주문', '쿠팡 메일로 들어온 기록은 상품명과 결제수단이 이미 적혀 있어요. 이유만 짧게 적으면 돼요.'] },
-  kakao: { name: '금액 확인', cap: ['카카오페이 금액 확인', '카카오페이 결제가 정확히 10,000원이면 자동 충전액일 수 있어서 금액 칸이 먼저 열려요.', '실제 금액으로 고치면 문자 금액 10,000원은 따로 남아요.'] },
-  manual: { name: '직접 입력', cap: ['직접 입력', '현금처럼 문자가 안 오는 결제는 홈 아래 「+ 직접 입력」으로 적어요. 금액만 넣고 「담배」나 「커피」를 누르면 바로 저장돼요.', '시각은 저장한 때로 들어가요.'] },
-  settings: { name: '설정', cap: ['설정', '처음 한 번 저장소 주소와 쓰기 토큰을 붙여 넣어요. Safari와 홈 화면 앱에서 한 번씩 넣어야 해요.'] },
+  home: { name: '홈' },
+  record: { name: '입력' },
+  coupang: { name: '쿠팡' },
+  kakao: { name: '금액 확인' },
+  manual: { name: '직접 입력' },
+  settings: { name: '설정' },
 };
 
 function phoneFor() {
@@ -456,7 +440,7 @@ function phoneFor() {
 function savedThenHome() {
   const ph = document.getElementById('phone');
   ph.append(savedOverlay());
-  setTimeout(() => { show('home'); ph.append(toast('이유 비어 있음 3건', '다음 미입력 건')); }, 500);
+  setTimeout(() => { show('home'); ph.append(toast('이유 비어 있음 2건', '다음 미입력 건')); }, 500);
 }
 
 function render() {
@@ -467,8 +451,6 @@ function render() {
   const sc = ph.querySelector('.screen');
   const rf = ph.querySelector('.field.reason');
   if (p.cls === 'kbd' && sc && rf) sc.scrollTop = rf.closest('.lab').offsetTop - 8;
-  const cap = tab === 'flow' ? FLOW[step].cap : TABS[tab].cap;
-  document.getElementById('cap').replaceChildren(h('b', { text: cap[0] }), h('span', { text: cap[1] }), cap[2] ? h('p', { class: 'muted', text: cap[2] }) : null);
   document.getElementById('tabs').replaceChildren(...Object.entries(TABS).map(([k, t]) => h('button', { class: k === tab ? 'on' : '', onclick: () => show(k) }, t.name)));
   const nav = document.getElementById('nav');
   nav.replaceChildren();
@@ -479,12 +461,6 @@ function render() {
       h('div', { class: 'dots' }, FLOW.map((_, i) => h('i', { class: i === step ? 'on' : '' }))),
       h('button', { class: 'btn primary', onclick: () => { step = (step + 1) % FLOW.length; render(); } }, step === FLOW.length - 1 ? '처음으로' : '다음 ›'));
   }
-  document.getElementById('note').replaceChildren(...(tab === 'flow' ? [
-    h('h2', { text: '폰이 잠겨 있을 때' }),
-    h('p', { text: '문자 자동화는 잠금 중에도 보통 실행돼요. 그러면 기록은 서버에 먼저 생기고 입력 화면은 잠금을 푼 뒤에 보일 수 있어요. 못 적은 건은 홈의 「이유 비어 있음」에 남아요. 실제 동작은 3단계(단축어)에서 폰으로 확인해요.' }),
-    h('h2', { text: '쿠팡 주문 메일' }),
-    h('p', { text: '아이폰 메일 앱이 메일을 받아온 뒤(최대 15분쯤) 같은 흐름으로 들어와요. 메모에 첫 상품명과 결제수단이 미리 들어가 있어요.' }),
-  ] : []));
 }
 
 function show(k) { tab = k; if (k === 'flow') step = 0; render(); window.scrollTo(0, 0); }
