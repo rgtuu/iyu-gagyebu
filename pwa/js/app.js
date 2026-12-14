@@ -1,4 +1,4 @@
-// 이유 가계부 PWA: 홈(#/), 기록 입력(#/r/<id>), 직접 입력(#/new), 설정(#/settings).
+// 가계부 PWA: 홈(#/), 기록 입력(#/r/<id>), 직접 입력(#/new), 설정(#/settings).
 // 화면의 모든 글자는 textContent로 넣는다 (사용자 글자와 서버 글자를 HTML로 해석하지 않는다).
 
 import { won, timeLabel, isoKst, parseWonInput, memoText } from './format.js';
@@ -168,7 +168,7 @@ function queueBadge() {
 
 function setupNeeded() {
   return h('main', { class: 'page' },
-    topbar('이유 가계부'),
+    topbar('가계부'),
     h('section', { class: 'empty' },
       h('button', { class: 'btn primary', onclick: () => go('#/settings') }, '설정 열기')));
 }
@@ -179,7 +179,7 @@ function renderHome() {
   if (!isConfigured()) return setupNeeded();
   const v = view();
   const now = Date.now();
-  const bar = topbar('이유 가계부', null, h('button', { class: 'tb-side link', 'aria-label': '설정', onclick: () => go('#/settings') }, '설정'));
+  const bar = topbar('가계부', null, h('button', { class: 'tb-side link', 'aria-label': '설정', onclick: () => go('#/settings') }, '설정'));
   bar.classList.add('home');
   const main = h('main', { class: 'page has-fab' }, bar);
 

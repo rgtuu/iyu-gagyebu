@@ -1,6 +1,6 @@
 {
-  "name": "이유 가계부",
-  "short_name": "이유 가계부",
+  "name": "가계부",
+  "short_name": "가계부",
   "lang": "ko",
   "start_url": "./#/",
   "scope": "./",

@@ -60,7 +60,7 @@ button, input, textarea { font: inherit; letter-spacing: inherit; color: inherit
 button { cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .page {
   max-width: 560px; margin: 0 auto;
-  padding: calc(env(safe-area-inset-top) + 4px) 16px calc(env(safe-area-inset-bottom) + 24px);
+  padding: calc(env(safe-area-inset-top) + 28px) 16px calc(env(safe-area-inset-bottom) + 24px);
 }
 .page:has(.actions.sticky) { padding-bottom: 0; }
 .page.has-fab { padding-bottom: calc(env(safe-area-inset-bottom) + 100px); }

@@ -191,7 +191,7 @@ test('첫 로드 JS 100KB 이하', async () => {
 test('manifest: 이름, standalone, 180px 이상 아이콘', () => {
   const fs = require('node:fs');
   const m = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'pwa', 'manifest.webmanifest'), 'utf8'));
-  assert.equal(m.name, '이유 가계부');
+  assert.equal(m.name, '가계부');
   assert.equal(m.display, 'standalone');
   assert.ok(m.icons.some((i) => parseInt(i.sizes, 10) >= 180));
   for (const i of m.icons) assert.ok(fs.existsSync(path.join(__dirname, '..', 'pwa', i.src)), i.src);
