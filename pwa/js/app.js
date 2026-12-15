@@ -943,13 +943,14 @@ function quickBox() {
         handle);
       ul.append(li);
     });
-    box.replaceChildren(h('h2', { class: 'sec', text: '빠른 버튼' }), ul,
+    // replaceChildren는 null을 글자 "null"로 넣으므로 빈 칸은 걸러 낸다
+    box.replaceChildren(...[h('h2', { class: 'sec', text: '빠른 버튼' }), ul,
       list.length < QUICK_MAX
         ? h('button', { type: 'button', class: 'add', onclick: () => quickSheet(-1, draw) }, h('span', { class: 'plus', 'aria-hidden': 'true', text: '+' }), '추가')
         : null,
       state.quickOld && quickDirty()
         ? h('p', { class: 'qhint', text: '아직 이 기기에만 있어요. 서버 코드를 새 버전으로 올리면 단축어 화면에도 보여요.' })
-        : null);
+        : null].filter(Boolean));
   };
   draw();
   // 서버 목록이 늦게 오면 목록만 다시 그린다. 고치기 판이 열려 있으면 건드리지 않는다.

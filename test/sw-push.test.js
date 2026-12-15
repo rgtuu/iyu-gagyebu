@@ -1,0 +1,89 @@
+// 서비스 워커 푸시: 받자마자 기본 문구로 띄우고, 받아 온 문구가 다를 때만 바꿔 띄운다.
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const src = fs.readFileSync(path.join(__dirname, '..', 'pwa', 'sw.js'), 'utf8');
+
+function makeSw(noteResponse, opts = {}) {
+  const store = new Map();
+  const cache = {
+    async put(k, res) { store.set(new URL(k, 'https://x.test/app/').href, await res.text()); },
+    async match(k) { const v = store.get(new URL(k, 'https://x.test/app/').href); return v == null ? undefined : { json: async () => JSON.parse(v) }; },
+    async keys() { return [...store.keys()].map((url) => ({ url })); },
+    async delete(u) { return store.delete(u); },
+  };
+  store.set('https://x.test/app/__gb_config__', JSON.stringify({ url: 'https://srv.test/exec', token: 't' }));
+  const shown = []; const closed = []; const listeners = {}; const opened = []; const posted = [];
+  let fetchGate = opts.fetchGate || Promise.resolve();
+  const self = {
+    location: { origin: 'https://x.test' },
+    addEventListener(t, f) { listeners[t] = f; },
+    registration: {
+      scope: 'https://x.test/app/',
+      async showNotification(text, o) { shown.push({ text, tag: o.tag, data: o.data, at: shown.length }); },
+      async getNotifications({ tag }) { return shown.filter((n) => n.tag === tag && !n.closed).map((n) => ({ close() { n.closed = true; closed.push(n.text); } })); },
+    },
+    clients: { async matchAll() { return opts.win ? [{ focus: async () => {}, postMessage: (m) => posted.push(m) }] : []; }, async openWindow(u) { opened.push(u); }, claim() {} },
+    skipWaiting() {},
+  };
+  const ctx = {
+    self, caches: { open: async () => cache, keys: async () => [], delete: async () => true },
+    fetch: async () => { await fetchGate; if (noteResponse instanceof Error) throw noteResponse; return { json: async () => noteResponse }; },
+    Response: class { constructor(b) { this.b = b; } async text() { return this.b; } },
+    URL, AbortController, setTimeout, clearTimeout, console, Date, Math, JSON, Promise,
+  };
+  vm.runInNewContext(src, ctx);
+  const fire = async (type, ev) => { let p; listeners[type]({ ...ev, waitUntil(x) { p = x; } }); await p; };
+  return { shown, closed, opened, posted, store, fire };
+}
+
+test('결제 알림: 바로 기본 문구, 다시 띄우지 않음, 누르면 기록으로', async () => {
+  const sw = makeSw({ ok: true, note: { text: '작성이 필요한 지출이 있습니다.', url: '#/r/AB12?push=1' } });
+  await sw.fire('push', {});
+  assert.equal(sw.shown.length, 1);
+  assert.equal(sw.shown[0].text, '작성이 필요한 지출이 있습니다.');
+  const n = sw.shown[0];
+  await sw.fire('notificationclick', { notification: { close() {}, data: n.data } });
+  assert.deepEqual(sw.opened, ['https://x.test/app/#/r/AB12?push=1']);
+});
+
+test('기본 문구가 먼저 뜬 뒤 서버 응답을 기다린다', async () => {
+  let open; const gate = new Promise((r) => { open = r; });
+  const sw = makeSw({ ok: true, note: { text: '알림이 켜졌습니다.', url: '#/' } }, { fetchGate: gate });
+  const done = sw.fire('push', {});
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(sw.shown.length, 1, '서버 응답 전에 이미 떠 있다');
+  open(); await done;
+  assert.deepEqual(sw.closed, ['작성이 필요한 지출이 있습니다.']);
+  assert.equal(sw.shown[1].text, '알림이 켜졌습니다.');
+  assert.equal(sw.shown[1].tag, sw.shown[0].tag);
+});
+
+test('주간 보고 알림: 문구를 바꿔 띄우고 누르면 보고 화면, 열린 창이 있으면 그 창으로', async () => {
+  const sw = makeSw({ ok: true, note: { text: '이번 주 보고가 도착했습니다.', url: '#/report' } }, { win: true });
+  await sw.fire('push', {});
+  assert.equal(sw.shown.at(-1).text, '이번 주 보고가 도착했습니다.');
+  await sw.fire('notificationclick', { notification: { close() {}, data: sw.shown.at(-1).data } });
+  assert.equal(JSON.stringify(sw.posted), JSON.stringify([{ type: 'open', url: 'https://x.test/app/#/report' }]));
+});
+
+test('서버를 못 불러도 알림은 한 번 뜨고, 누르면 첫 화면', async () => {
+  const sw = makeSw(new Error('offline'));
+  await sw.fire('push', {});
+  assert.equal(sw.shown.length, 1);
+  await sw.fire('notificationclick', { notification: { close() {}, data: sw.shown[0].data } });
+  assert.deepEqual(sw.opened, ['https://x.test/app/#/']);
+});
+
+test('이상한 주소는 열지 않는다, 저장 주소는 20개까지만', async () => {
+  const sw = makeSw({ ok: true, note: { text: '작성이 필요한 지출이 있습니다.', url: 'https://evil.test/' } });
+  for (let i = 0; i < 23; i++) await sw.fire('push', {});
+  const notes = [...sw.store.keys()].filter((k) => k.includes('__gb_note__'));
+  assert.equal(notes.length, 20);
+  await sw.fire('notificationclick', { notification: { close() {}, data: sw.shown.at(-1).data } });
+  assert.deepEqual(sw.opened, ['https://x.test/app/#/']);
+});

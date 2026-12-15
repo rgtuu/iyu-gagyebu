@@ -1,9 +1,9 @@
 // 서비스 워커: 앱 파일만 저장해 두고 오프라인에서도 화면이 열리게 한다.
 // 저장소 API 응답은 저장하지 않는다 (기록의 원본은 언제나 서버).
-// 푸시: 서버는 내용 없는 푸시를 보낸다. 깨어나면 push_note로 한 줄 문구와 열 주소를 받아 알림을 띄운다.
+// 푸시: 서버는 내용 없는 푸시를 보낸다. 깨어나면 기본 문구로 바로 띄우고, push_note로 문구와 열 주소를 받아 채운다.
 // 파일을 고치면 VERSION을 올린다.
 
-const VERSION = 'v21';
+const VERSION = 'v22';
 const CACHE = 'iyu-gagyebu-' + VERSION;
 const FILES = [
   './', './index.html', './app.css', './manifest.webmanifest',
@@ -85,26 +85,77 @@ function safeUrl(u) {
   return typeof u === 'string' && /^#\/[0-9A-Za-z/_?=&.-]{0,120}$/.test(u) ? u : '#/';
 }
 
+// 푸시가 오면 기다리지 않고 바로 띄운다 (서버를 한 번 더 부르는 데 2~3초 걸린다).
+// 대부분은 결제 알림이라 기본 문구 그대로 맞고, 누르면 열 주소는 받아 오는 대로 저장해 둔다.
+// 받아 온 문구가 다르면 (밤 10시, 밤사이, 주간 보고, 시험) 같은 알림을 닫고 새 문구로 다시 띄운다.
+const NOTE_KEY = (id) => './__gb_note__/' + id;
+
+async function putNoteUrl(id, url) {
+  const c = await caches.open(CONFIG_CACHE);
+  await c.put(NOTE_KEY(id), new Response(JSON.stringify({ url })));
+  // 최근 20개만 남긴다 (id 앞부분이 시각이라 글자 순서가 곧 시간 순서)
+  const keys = (await c.keys()).map((r) => r.url).filter((u) => u.includes('/__gb_note__/')).sort();
+  await Promise.all(keys.slice(0, -20).map((u) => c.delete(u)));
+}
+
+async function takeNoteUrl(id) {
+  const c = await caches.open(CONFIG_CACHE);
+  const r = await c.match(NOTE_KEY(id));
+  if (!r) return null;
+  const v = await r.json().catch(() => null);
+  return v && typeof v.url === 'string' ? v.url : null;
+}
+
+function showNote(text, id) {
+  // 잠금 화면에는 한 줄만 (가맹점과 금액은 숨김)
+  return self.registration.showNotification(text, {
+    icon: './icons/icon-192.png',
+    tag: 'gb-' + id,
+    data: { id },
+  });
+}
+
+async function onPush() {
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  await showNote(FALLBACK.text, id);
+  const note = await fetchNote().catch(() => null);
+  const ok = note && typeof note.text === 'string' && note.text;
+  await putNoteUrl(id, safeUrl(ok ? note.url : FALLBACK.url));
+  if (ok && note.text !== FALLBACK.text) {
+    const old = await self.registration.getNotifications({ tag: 'gb-' + id }).catch(() => []);
+    old.forEach((n) => n.close());
+    await showNote(note.text, id);
+  }
+}
+
 self.addEventListener('push', (e) => {
-  e.waitUntil(fetchNote().catch(() => null).then((note) => {
-    const n = note && typeof note.text === 'string' && note.text ? note : FALLBACK;
-    // 잠금 화면에는 한 줄만 (가맹점과 금액은 숨김)
-    return self.registration.showNotification(n.text, {
-      icon: './icons/icon-192.png',
-      data: { url: safeUrl(n.url) },
-    });
-  }));
+  e.waitUntil(onPush().catch(() => null));
 });
+
+/** 누른 알림의 주소. 주소를 받아 오기 전에 눌렀으면 잠깐 기다린다. */
+async function clickUrl(data) {
+  if (data && typeof data.url === 'string') return safeUrl(data.url);
+  const id = data && data.id;
+  if (!id) return '#/';
+  for (let i = 0; i < 20; i++) {
+    const u = await takeNoteUrl(id);
+    if (u) return safeUrl(u);
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return '#/';
+}
 
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  const url = new URL(safeUrl(e.notification.data && e.notification.data.url), self.registration.scope).href;
-  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
-    const win = list.find((c) => 'focus' in c);
-    if (win) {
-      win.postMessage({ type: 'open', url });
-      return win.focus();
-    }
-    return self.clients.openWindow(url);
+  e.waitUntil(clickUrl(e.notification.data).then((u) => {
+    const url = new URL(u, self.registration.scope).href;
+    return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      const win = list.find((c) => 'focus' in c);
+      if (win) {
+        win.postMessage({ type: 'open', url });
+        return win.focus();
+      }
+      return self.clients.openWindow(url);
+    });
   }));
 });
