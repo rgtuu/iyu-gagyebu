@@ -13,6 +13,7 @@ import { pushSupported, isStandalone, syncSwConfig, pushState, fetchPushKey, ena
 import { queueStore } from './queue.js';
 import { loadSavedFont, saveFontFile, removeFont, hasFont } from './font.js';
 import { brandFor } from './brands.js';
+import { setupPull } from './pull.js';
 
 const KEY_CATS = 'gb.categories';
 // 주간 보고 카테고리 8개 (사용자 결정 2026-12-15). 서버 categories를 받으면 그것으로 바뀐다.
@@ -1150,6 +1151,16 @@ async function boot() {
     if (document.visibilityState === 'visible') { openPending(); flush(); loadList().then(() => parseRoute(location.hash).name === 'home' && render()); }
   });
   setInterval(() => { if (state.ops.length || quickWaiting()) flush(); }, 30000);
+  // 당겨서 새로고침 (FR-L15): 홈에서 시트가 닫혀 있을 때만.
+  setupPull({
+    target: app,
+    enabled: () => isConfigured() && parseRoute(location.hash).name === 'home' && !document.documentElement.classList.contains('sheet-open'),
+    onRefresh: async () => {
+      flush();
+      await Promise.all([loadList(), loadCategories(), refreshOps()]);
+      if (parseRoute(location.hash).name === 'home') render();
+    },
+  });
   render();
   await Promise.all([loadList(), loadCategories()]);
   if (parseRoute(location.hash).name === 'home') render();

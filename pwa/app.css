@@ -394,3 +394,18 @@ button.sum:active { opacity: .6; }
   background: transparent; color: var(--ink); font: inherit; font-size: 17px; -webkit-appearance: none; appearance: none;
 }
 .push-reason:focus { outline: none; border-color: var(--accent); }
+
+/* 당겨서 새로고침 (FR-L15, js/pull.js). 글자 없이 작은 회전 표시만. */
+.ptr {
+  position: fixed; top: env(safe-area-inset-top); left: 50%; z-index: 5;
+  width: 28px; height: 28px; padding: 2px; opacity: 0; pointer-events: none;
+  transform: translate3d(-50%, -44px, 0);
+}
+.ptr > span {
+  display: block; width: 24px; height: 24px; border-radius: 50%;
+  border: 2.5px solid var(--line); border-top-color: var(--ink-3);
+}
+.ptr.spin > span { animation: ptr-spin 0.7s linear infinite; }
+.ptr-anim { transition: top 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s; }
+@keyframes ptr-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ptr-anim { transition: none; } .ptr.spin > span { animation-duration: 1.4s; } }

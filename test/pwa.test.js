@@ -360,7 +360,7 @@ test('보고 화면 파일이 서비스 워커 버전과 함께 올라감', () =
   const fs = require('node:fs');
   const root = path.join(__dirname, '..', 'pwa');
   const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-  assert.match(sw, /const VERSION = 'v24';/);
+  assert.match(sw, /const VERSION = 'v25';/);
   const app = fs.readFileSync(path.join(root, 'js', 'app.js'), 'utf8');
   assert.ok(app.includes("call('report_get'"));
   assert.ok(!/innerHTML/.test(app), '서버 글자는 textContent로만');
@@ -452,4 +452,19 @@ test('서버 호출: 15초까지 기다리고, 읽기만 한 번 더 부른다',
   await assert.rejects(call('get', { id: 'x' }, 15000, { retryDelayMs: 0 }), (e) => e.code === 'not_found');
   delete globalThis.fetch;
   delete globalThis.localStorage;
+});
+
+test('당겨서 새로고침 (FR-L15): 당길수록 무거워지고, 서비스 워커가 저장한다', async () => {
+  const fs = require('node:fs');
+  const { pullDistance, PULL_MAX, PULL_TRIGGER } = await load('pull.js');
+  assert.equal(pullDistance(0), 0);
+  assert.equal(pullDistance(-30), 0);
+  assert.ok(pullDistance(40) < 40, '손가락보다 덜 내려간다');
+  assert.ok(pullDistance(120) >= PULL_TRIGGER, '보통 당기면 새로고침 거리에 닿는다');
+  assert.ok(pullDistance(10000) <= PULL_MAX);
+  assert.ok(pullDistance(80) > pullDistance(40));
+  const root = path.join(__dirname, '..', 'pwa');
+  assert.ok(fs.readFileSync(path.join(root, 'sw.js'), 'utf8').includes("'./js/pull.js'"));
+  const app = fs.readFileSync(path.join(root, 'js', 'app.js'), 'utf8');
+  assert.ok(app.includes('setupPull('));
 });

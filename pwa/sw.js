@@ -3,11 +3,11 @@
 // 푸시: 서버는 내용 없는 푸시를 보낸다. 깨어나면 기본 문구로 바로 띄우고, push_note로 문구와 열 주소를 받아 채운다.
 // 파일을 고치면 VERSION을 올린다.
 
-const VERSION = 'v24';
+const VERSION = 'v25';
 const CACHE = 'iyu-gagyebu-' + VERSION;
 const FILES = [
   './', './index.html', './app.css', './manifest.webmanifest',
-  './js/app.js', './js/api.js', './js/push.js', './js/queue.js', './js/logic.js', './js/format.js', './js/font.js', './js/brands.js',
+  './js/app.js', './js/api.js', './js/push.js', './js/queue.js', './js/logic.js', './js/format.js', './js/font.js', './js/brands.js', './js/pull.js',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
   './fonts/PretendardVariable.woff2',
   './img/won-mark.png', './img/emoji/bank.png', './img/emoji/card.png', './img/emoji/cigarette.png', './img/emoji/coffee.png', './img/emoji/gear.png', './img/emoji/memo.png', './img/emoji/moneybag.png', './img/emoji/package.png', './img/emoji/pencil.png',
