@@ -1,0 +1,46 @@
+# 아이폰 앱을 GitHub의 무료 맥에서 서명 없이 빌드해 Releases에 올린다 (FR-N13).
+# 서명은 SideStore가 설치할 때 무료 Apple ID로 한다. 토큰이나 서버 주소는 넣지 않는다 (NFR-N02).
+name: iOS
+
+on:
+  push:
+    branches: [ios-app]
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: XcodeGen
+        run: brew install xcodegen && cd ios && xcodegen generate
+      - name: Build (unsigned)
+        run: |
+          cd ios
+          xcodebuild -project IyuGagyebu.xcodeproj -scheme IyuGagyebu -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          rm -rf Payload && mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/IyuGagyebu.app Payload/
+          zip -qry IyuGagyebu.ipa Payload
+          ls -l IyuGagyebu.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IyuGagyebu-ipa
+          path: ios/IyuGagyebu.ipa
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="ios-test-${{ github.run_number }}"
+          gh release create "$TAG" ios/IyuGagyebu.ipa --target "${{ github.sha }}" --prerelease \
+            --title "아이폰 시험 앱 ${{ github.run_number }}" \
+            --notes "SideStore로 설치하는 서명 없는 시험 빌드입니다. 아이폰 Safari에서 IyuGagyebu.ipa를 받아 SideStore의 + 버튼으로 설치합니다."

@@ -1,0 +1,29 @@
+# 아이폰 앱 (무료 Apple ID + SideStore). 맥 없이 GitHub Actions에서 XcodeGen으로 프로젝트를 만들고 서명 없이 빌드한다.
+# 서명은 SideStore가 설치할 때 한다. 토큰과 서버 주소는 코드에 넣지 않는다 (앱 안에서 입력, 키체인 저장).
+name: IyuGagyebu
+options:
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  IyuGagyebu:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    scheme: {}
+    info:
+      path: Sources/Info.plist
+      properties:
+        CFBundleDisplayName: 이유 가계부
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.rgtuu.iyugagyebu
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
