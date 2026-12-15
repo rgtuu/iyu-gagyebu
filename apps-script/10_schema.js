@@ -11,7 +11,9 @@ var SCHEMA_ = {
     'deleted', 'created_at', 'updated_at'
   ],
   categories: ['id', 'name', 'order', 'hidden', 'is_discretionary'],
-  raw_signals: ['id', 'transaction_id', 'source_hint', 'raw_masked', 'raw_hash', 'received_at', 'expires_at']
+  raw_signals: ['id', 'transaction_id', 'source_hint', 'raw_masked', 'raw_hash', 'received_at', 'expires_at'],
+  // 앱 설정. 한 줄에 하나 (key=quick: 빠른 버튼 목록 JSON, FR-S11). 없으면 서버가 처음 쓸 때 만든다.
+  settings: ['key', 'value', 'updated_at']
 };
 
 var KINDS_ = ['PAYMENT', 'REFUND', 'TOPUP', 'DEPOSIT'];

@@ -59,6 +59,24 @@ export function moveItem(list, from, to) {
   return a;
 }
 
+/** 두 빠른 버튼 목록이 같은지 (순서까지). */
+export function sameQuick(a, b) {
+  return JSON.stringify(normalizeQuick(a)) === JSON.stringify(normalizeQuick(b));
+}
+
+/**
+ * 서버가 list로 보낸 빠른 버튼 목록을 어떻게 다룰지 (FR-S11).
+ * server: 목록, null(서버에 아직 없음), undefined(예전 서버라 키가 없음).
+ * dirty: 이 기기에서 고친 것을 아직 못 보냄. hasLocal: 이 기기에 저장한 목록이 있음.
+ * 'keep' = 이 기기 사본 그대로, 'adopt' = 서버 목록으로 바꿈, 'migrate' = 이 기기 목록을 서버가 비어 있을 때만 올림.
+ * 저장한 목록이 없는 기기(단축어가 여는 Safari 화면 등)는 기본값을 올리지 않는다. 그래야 고친 목록이 기본값에 덮이지 않는다.
+ */
+export function quickSyncPlan(server, { dirty, hasLocal }) {
+  if (server === undefined || dirty) return 'keep';
+  if (server === null) return hasLocal ? 'migrate' : 'keep';
+  return 'adopt';
+}
+
 export const SOURCE_LABEL = {
   HANA_BANK: '하나은행',
   HANA_CARD: '하나카드',

@@ -289,3 +289,27 @@ test('메모 표시: 쿠팡 메모 끝의 결제수단은 빼고 상품명만', 
   assert.equal(memoText(''), '');
   assert.equal(memoText(undefined), '');
 });
+
+test('빠른 버튼 시트 맞추기 (FR-S11): 예전 서버와 못 보낸 변경은 사본 유지, 서버가 비면 저장한 기기만 올림', async () => {
+  const { quickSyncPlan, sameQuick } = await load('logic.js');
+  const list = [{ mode: 'text', icon: null, reason: '점심' }];
+  assert.equal(quickSyncPlan(undefined, { dirty: false, hasLocal: true }), 'keep');
+  assert.equal(quickSyncPlan(list, { dirty: true, hasLocal: true }), 'keep');
+  assert.equal(quickSyncPlan(null, { dirty: true, hasLocal: true }), 'keep');
+  assert.equal(quickSyncPlan(null, { dirty: false, hasLocal: true }), 'migrate');
+  assert.equal(quickSyncPlan(null, { dirty: false, hasLocal: false }), 'keep');
+  assert.equal(quickSyncPlan(list, { dirty: false, hasLocal: false }), 'adopt');
+  assert.equal(quickSyncPlan([], { dirty: false, hasLocal: true }), 'adopt');
+  assert.equal(sameQuick(list, [{ mode: 'text', reason: ' 점심 ' }]), true);
+  assert.equal(sameQuick(list, []), false);
+});
+
+test('서버의 빠른 버튼 검사와 앱의 검사가 같은 목록을 받아들임', async () => {
+  const { makeEnv } = require('./helpers');
+  const { QUICK_ICONS, QUICK_MAX, normalizeQuick } = await load('logic.js');
+  const env = makeEnv();
+  const all = QUICK_ICONS.slice(0, QUICK_MAX).map((ic) => ({ mode: 'icon', icon: ic.id, reason: ic.name }));
+  const res = env.post({ token: env.tokens.write, action: 'quick_set', quick: normalizeQuick(all) });
+  assert.equal(res.ok, true);
+  assert.deepEqual(normalizeQuick(res.quick), normalizeQuick(all));
+});

@@ -3,7 +3,9 @@
  * 저장소는 ctx.repo로 받는다 (Apps Script는 시트, 테스트는 메모리). 저장소가 할 일:
  *   findTransactionById(id), findTransactionByDedupeKey(key), findRawSignalByHash(hash),
  *   insertTransaction(tx), updateTransaction(tx), insertRawSignal(row),
- *   allTransactions(), listCategories()
+ *   allTransactions(), listCategories(),
+ *   getSetting(key) -> { key, value, updated_at } 또는 null (settings 탭이 없어도 null),
+ *   putSetting(row) (settings 탭이 없으면 만든다)
  * ctx: { repo, tokens: { write, read }, kv, now(), lock(fn)? }
  * 응답은 언제나 JSON 객체다. 실패하면 { ok: false, error: 코드 }.
  * 사용자 글자(원문, 이유, 가맹점)는 데이터로만 다루고 해석하지 않는다.
@@ -25,7 +27,9 @@ function actions_() {
     'delete': { need: 'write', run: actionDelete_ },
     list: { need: 'read', run: actionList_ },
     get: { need: 'read', run: actionGet_ },
-    categories: { need: 'read', run: actionCategories_ }
+    categories: { need: 'read', run: actionCategories_ },
+    quick_get: { need: 'read', run: actionQuickGet_ },
+    quick_set: { need: 'write', run: actionQuickSet_ }
   };
 }
 
@@ -322,7 +326,7 @@ function byOccurredDesc_(a, b) {
  */
 function actionList_(req, ctx) {
   var all = ctx.repo.allTransactions().filter(function (t) { return !t.deleted; }).sort(byOccurredDesc_);
-  return {
+  var res = {
     ok: true,
     recent: all.slice(0, LIST_RECENT_),
     pending: all.filter(function (t) { return t.status === 'PENDING_REASON'; }).slice(0, LIST_CAP_),
@@ -330,6 +334,9 @@ function actionList_(req, ctx) {
     summary: spendSummary_(all, ctx.now()),
     hints: inputHints_(all)
   };
+  // 빠른 버튼 목록을 같이 보낸다 (앱을 열 때 요청을 더 하지 않으려고). 못 읽으면 키를 빼서 앱이 가진 사본을 쓰게 한다.
+  try { res.quick = readQuick_(ctx.repo); } catch (e) { console.error('quick read: ' + e); }
+  return res;
 }
 
 /** 기록 한 건. 지운 기록도 deleted=true로 돌려준다. */
@@ -396,4 +403,62 @@ function sortedCategories_(repo) {
 
 function actionCategories_(req, ctx) {
   return { ok: true, categories: sortedCategories_(ctx.repo) };
+}
+
+// ---- 빠른 버튼 목록 (FR-S11): settings 탭 key=quick 한 줄에 JSON으로 둔다 ----
+// 홈 화면 앱과 단축어가 여는 Safari 화면은 저장 공간이 따로라서 목록을 서버에 둔다.
+// 그림 id가 앱에 있는지는 서버가 모른다. 모양만 검사하고, 모르는 그림은 앱이 글자 버튼으로 보여 준다.
+
+var QUICK_MAX_ = 12;
+var QUICK_REASON_MAX_ = 20;
+
+/** 목록을 검사해 깨끗한 사본을 돌려준다. 잘못이 있으면 null. 빈 목록도 된다 (모두 지운 경우). */
+function cleanQuick_(list) {
+  if (!Array.isArray(list) || list.length > QUICK_MAX_) return null;
+  var out = [];
+  var seen = {};
+  for (var i = 0; i < list.length; i++) {
+    var q = list[i];
+    if (!q || typeof q !== 'object' || Array.isArray(q)) return null;
+    if (q.mode !== 'icon' && q.mode !== 'text') return null;
+    var icon = q.icon === undefined || q.icon === null || q.icon === '' ? null : q.icon;
+    if (icon !== null && (typeof icon !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(icon))) return null;
+    if (q.mode === 'icon' && icon === null) return null;
+    if (typeof q.reason !== 'string') return null;
+    var reason = q.reason.trim();
+    if (reason === '' || reason.length > QUICK_REASON_MAX_) return null;
+    if (Object.prototype.hasOwnProperty.call(seen, reason)) return null;
+    seen[reason] = true;
+    out.push({ mode: q.mode, icon: icon, reason: reason });
+  }
+  return out;
+}
+
+/** 저장된 목록. 아직 없거나 사람이 시트에서 고쳐 깨졌으면 null. */
+function readQuick_(repo) {
+  var row = repo.getSetting('quick');
+  if (!row || !row.value) return null;
+  var parsed;
+  try { parsed = JSON.parse(row.value); } catch (e) { return null; }
+  return cleanQuick_(parsed);
+}
+
+function actionQuickGet_(req, ctx) {
+  return { ok: true, quick: readQuick_(ctx.repo) };
+}
+
+/**
+ * 목록을 통째로 바꾼다. if_empty=true면 저장된 목록이 없을 때만 쓴다
+ * (기기에 있던 목록을 처음 올릴 때. 먼저 올린 기기의 목록이 남는다).
+ * 응답의 quick은 쓴 뒤 서버에 있는 목록이다. applied=false면 쓰지 않았다.
+ */
+function actionQuickSet_(req, ctx) {
+  var list = cleanQuick_(req.quick);
+  if (!list) return fail_('bad_quick');
+  if (req.if_empty === true) {
+    var cur = readQuick_(ctx.repo);
+    if (cur !== null) return { ok: true, quick: cur, applied: false };
+  }
+  ctx.repo.putSetting({ key: 'quick', value: JSON.stringify(list), updated_at: kstIso_(ctx.now(), true) });
+  return { ok: true, quick: list, applied: true };
 }

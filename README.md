@@ -39,7 +39,7 @@ npm test
 3. **코드 넣기.** 둘 중 하나를 고른다.
    - **붙여넣기:** `apps-script` 폴더의 `.js` 파일마다 편집기에서 같은 이름의 스크립트 파일을 만들고 내용을 붙여 넣는다. 기본으로 있던 `Code.gs`는 지운다. 프로젝트 설정(톱니바퀴)에서 「편집기에서 appsscript.json 매니페스트 파일 표시」를 켜고 `appsscript.json` 내용도 덮어쓴다.
    - **clasp:** `npm install -g @google/clasp` 후 `clasp login`을 한다. 프로젝트 설정에서 스크립트 ID를 복사해 `.clasp.json.example`을 `.clasp.json`으로 복사하고 ID를 넣는다. 그다음 이 폴더에서 `clasp push`를 실행한다. `.clasp.json`은 git에 올리지 않는다.
-4. **시트 준비.** 편집기 위쪽 함수 목록에서 `setupSheets`를 골라 실행한다. 처음 실행할 때 권한 승인 창이 뜬다. 탭 세 개(transactions, categories, raw_signals)와 머리글, 카테고리 11개가 생긴다.
+4. **시트 준비.** 편집기 위쪽 함수 목록에서 `setupSheets`를 골라 실행한다. 처음 실행할 때 권한 승인 창이 뜬다. 탭 네 개(transactions, categories, raw_signals, settings)와 머리글, 카테고리 11개가 생긴다. settings 탭은 빠른 버튼 목록을 처음 저장할 때 서버가 스스로 만들기도 한다.
 5. **토큰 만들기.** `initTokens`를 실행한다. 프로젝트 설정 > 스크립트 속성에 `WRITE_TOKEN`과 `READ_TOKEN`이 생긴다. 값은 그 화면에서만 확인하고 코드나 채팅에 붙여 넣지 않는다.
 6. **청소 트리거.** `installDailyPurgeTrigger`를 실행한다. 매일 새벽 4시에 7일 지난 원문 사본을 지운다.
 7. **웹 앱 배포.** 배포 > 새 배포 > 유형 「웹 앱」을 고른다. 실행 주체는 「나」, 액세스 권한은 「모든 사용자」로 둔다. 배포하면 나오는 웹 앱 URL을 단축어에 넣는다.
@@ -59,16 +59,18 @@ npm test
 | create | 쓰기 | `amount`(정수), `kind`, `merchant`, `reason`, `memo`, `category_id`, `occurred_at`, `client_id`(오프라인 재전송 중복 방지) | 직접 입력 |
 | update | 쓰기 | `id`와 고칠 칸(`reason`, `memo`, `category_id`, `amount`, `merchant`, `occurred_at`, `kind`) | 금액을 고쳐도 `amount_parsed`는 그대로. 이유가 있으면 DONE |
 | delete | 쓰기 | `id` | 소프트 삭제 (`deleted=true`) |
-| list | 쓰기 또는 읽기 | | `{recent: 최근 30건, pending: 이유 미입력, failed: 파싱 실패, summary: {today, week, month}, hints: {reasons, category_by_merchant, top_category}}`. hints는 지금 화면에서 쓰지 않는다. 합계는 한국 시각 기준이고 주는 월요일에 시작하며 충전과 입금은 빼고 환불은 음수로 상계한다 |
+| list | 쓰기 또는 읽기 | | `{recent: 최근 30건, pending: 이유 미입력, failed: 파싱 실패, summary: {today, week, month}, hints: {reasons, category_by_merchant, top_category}, quick: 빠른 버튼 목록 또는 null}`. hints는 지금 화면에서 쓰지 않는다. 합계는 한국 시각 기준이고 주는 월요일에 시작하며 충전과 입금은 빼고 환불은 음수로 상계한다 |
 | get | 쓰기 또는 읽기 | `id` | 기록 한 건 (지운 기록도 `deleted: true`로) |
 | categories | 쓰기 또는 읽기 | | 카테고리 목록 |
+| quick_get | 쓰기 또는 읽기 | | 빠른 버튼 목록 `{quick: [{mode, icon, reason}] 또는 null}` (settings 탭 key=quick) |
+| quick_set | 쓰기 | `quick`(목록, 12개까지, 이유 20자까지, 이유 중복 없음), `if_empty`(true면 저장된 목록이 없을 때만) | 목록을 통째로 바꾼다. 응답 `{quick: 서버에 있는 목록, applied}` |
 
 **GET**: 읽기 토큰만 받는다. 쓰기 토큰을 주소에 넣으면 거절한다.
 
 - `?token=읽기토큰&since=ISO시각&since_id=ID`: `updated_at`이 바뀐 기록을 최대 200건 돌려준다. 지운 기록도 `deleted: true`로 온다. 응답의 `next_since`와 `next_since_id`를 다음 요청에 넘기면 빠짐없이 이어진다.
 - `?token=읽기토큰&what=categories`: 카테고리 목록.
 
-**오류 코드:** `unauthorized`(토큰 없음이나 틀림), `forbidden`(권한 없는 토큰), `locked`(틀린 토큰 1분 10회 초과로 10분 잠김), `not_configured`(스크립트 속성에 토큰 없음), `busy`(잠금 대기 10초 초과), `bad_json`, `bad_request`, `unknown_action`, `bad_raw_text`, `bad_received_at`, `unknown_source_hint`, `bad_amount`, `bad_kind`, `bad_reason`, `bad_memo`, `bad_merchant`, `bad_category`, `bad_occurred_at`, `bad_client_id`, `bad_since`, `not_found`, `internal`.
+**오류 코드:** `unauthorized`(토큰 없음이나 틀림), `forbidden`(권한 없는 토큰), `locked`(틀린 토큰 1분 10회 초과로 10분 잠김), `not_configured`(스크립트 속성에 토큰 없음), `busy`(잠금 대기 10초 초과), `bad_json`, `bad_request`, `unknown_action`, `bad_raw_text`, `bad_received_at`, `unknown_source_hint`, `bad_amount`, `bad_kind`, `bad_reason`, `bad_memo`, `bad_merchant`, `bad_category`, `bad_occurred_at`, `bad_client_id`, `bad_since`, `bad_quick`, `not_found`, `internal`.
 
 ### 동작 확인 (PowerShell)
 
@@ -91,7 +93,7 @@ curl.exe -L -H "Content-Type: text/plain" --data "{\"token\":\"쓰기토큰\",\"
 | `#/r/<id>` | 기록 입력과 수정: 금액(누르면 고침), 출처와 가맹점과 시각, 이유 칸 하나(포커스, 안내 문구 없음), 빠른 버튼(기본 「담배」 「커피」, 누르면 그 말로 바로 저장, 설정에서 고침), [저장], [삭제]. 쿠팡처럼 메모가 있으면 보여만 준다 |
 | `#/r/<id>?chain=1` | 미입력 건을 오래된 순으로 이어서 연다 (홈의 카드가 쓰는 주소). 오른쪽 위 「다음」으로 건너뛴다 |
 | `#/new` | 직접 입력 (현금 등): 금액과 이유 칸 하나와 빠른 버튼. 금액에 포커스, 시각은 저장한 때, 출처는 MANUAL |
-| `#/settings` | 저장소 주소와 쓰기 토큰 저장, 연결 점검, 빠른 버튼 고치기(추가, 그림 또는 글자, 이유, 삭제, ≡ 끌어서 순서), 전송 대기 건수 |
+| `#/settings` | 저장소 주소와 쓰기 토큰 저장, 연결 점검, 빠른 버튼 고치기(추가, 그림 또는 글자, 이유, 삭제는 한 번 묻고, ≡ 끌어서 순서. 목록은 시트에 저장해 홈 화면 앱과 단축어 화면이 같음), 전송 대기 건수 |
 
 **단축어가 여는 주소:** 문자 원문은 주소에 싣지 않는다 (Safari 방문 기록에 남기 때문). 단축어가 ingest를 보낸 뒤 응답의 `id`로 `https://<PWA 주소>/#/r/<id>`를 연다. 응답에 `skip`이 있거나(충전, 쿠팡 주문) `ignored`이면 열지 않는다. 쿠팡 주문은 메모에 상품명이 있어 이유를 묻지 않고 바로 DONE이다 (사용자 결정 2026-12-14). 카카오페이 10,000원 건은 같은 주소로 열면 화면이 금액 칸을 먼저 연다.
 

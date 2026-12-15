@@ -414,3 +414,67 @@ test('이유 하나만 적으면 완료: 카테고리는 비워 둬도 된다 (�
   assert.equal(later.transaction.category_id, 'meal');
   assert.equal(later.transaction.status, 'DONE');
 });
+
+test('빠른 버튼 (FR-S11): 없으면 null, quick_set으로 통째로 바꾸고 list와 quick_get이 같은 목록을 돌려줌', () => {
+  const env = makeEnv();
+  const w = env.tokens.write;
+  const r = env.tokens.read;
+  assert.equal(env.post({ token: r, action: 'list' }).quick, null);
+  assert.equal(env.post({ token: r, action: 'quick_get' }).quick, null);
+
+  const list = [{ mode: 'icon', icon: 'coffee', reason: ' 커피 ' }, { mode: 'text', icon: null, reason: '점심' }, { mode: 'icon', icon: '1F695', reason: '택시' }];
+  const s = env.post({ token: w, action: 'quick_set', quick: list });
+  assert.equal(s.ok, true);
+  assert.equal(s.applied, true);
+  const want = [{ mode: 'icon', icon: 'coffee', reason: '커피' }, { mode: 'text', icon: null, reason: '점심' }, { mode: 'icon', icon: '1F695', reason: '택시' }];
+  assert.deepEqual(s.quick, want);
+  assert.deepEqual(env.post({ token: r, action: 'list' }).quick, want);
+  assert.deepEqual(env.post({ token: r, action: 'quick_get' }).quick, want);
+  assert.equal(env.repo.rows.settings.length, 1);
+
+  // 다시 쓰면 같은 줄을 고친다. 빈 목록도 된다.
+  assert.deepEqual(env.post({ token: w, action: 'quick_set', quick: [] }).quick, []);
+  assert.equal(env.repo.rows.settings.length, 1);
+  assert.deepEqual(env.post({ token: r, action: 'list' }).quick, []);
+});
+
+test('빠른 버튼: if_empty는 저장된 목록이 없을 때만 씀 (먼저 올린 기기의 목록이 남음)', () => {
+  const env = makeEnv();
+  const w = env.tokens.write;
+  const a = [{ mode: 'icon', icon: 'cigarette', reason: '담배' }, { mode: 'text', icon: null, reason: '간식' }];
+  const b = [{ mode: 'icon', icon: 'coffee', reason: '커피' }];
+  const first = env.post({ token: w, action: 'quick_set', quick: a, if_empty: true });
+  assert.equal(first.applied, true);
+  const second = env.post({ token: w, action: 'quick_set', quick: b, if_empty: true });
+  assert.equal(second.ok, true);
+  assert.equal(second.applied, false);
+  assert.deepEqual(second.quick, a);
+  // if_empty 없이 보내면 바꾼다 (설정에서 고친 경우).
+  assert.deepEqual(env.post({ token: w, action: 'quick_set', quick: b }).quick, b);
+});
+
+test('빠른 버튼: 잘못된 목록은 bad_quick, 읽기 토큰으로는 쓸 수 없음, 시트에서 깨진 값은 null', () => {
+  const env = makeEnv();
+  const w = env.tokens.write;
+  const bad = [
+    'x', null, {}, [null], [{ mode: 'emoji', reason: 'a' }], [{ mode: 'icon', icon: null, reason: 'a' }],
+    [{ mode: 'icon', icon: '<img>', reason: 'a' }], [{ mode: 'text', reason: '   ' }], [{ mode: 'text', reason: 'a'.repeat(21) }],
+    [{ mode: 'text', reason: '커피' }, { mode: 'icon', icon: 'coffee', reason: '커피 ' }],
+    Array.from({ length: 13 }, (_, i) => ({ mode: 'text', reason: 'r' + i })),
+  ];
+  for (const q of bad) assert.equal(env.post({ token: w, action: 'quick_set', quick: q }).error, 'bad_quick', JSON.stringify(q));
+  assert.equal(env.post({ token: w, action: 'quick_set', quick: Array.from({ length: 12 }, (_, i) => ({ mode: 'text', reason: 'r' + i })) }).ok, true);
+  assert.equal(env.post({ token: env.tokens.read, action: 'quick_set', quick: [] }).error, 'forbidden');
+  assert.equal(env.post({ action: 'quick_get' }).error, 'unauthorized');
+
+  env.repo.rows.settings[0][1] = '{깨짐';
+  assert.equal(env.post({ token: env.tokens.read, action: 'list' }).quick, null);
+});
+
+test('빠른 버튼: 목록을 못 읽어도 list는 성공하고 quick 키만 빠짐', () => {
+  const env = makeEnv();
+  env.repo.getSetting = () => { throw new Error('sheet'); };
+  const res = env.post({ token: env.tokens.read, action: 'list' });
+  assert.equal(res.ok, true);
+  assert.equal('quick' in res, false);
+});

@@ -4,7 +4,7 @@
  *
  * 편집기에서 직접 실행하는 함수 (README 배포 절차 참고):
  *   setupAll()                  아래 세 가지를 한 번에 한다. 따로 만든 스크립트면 시트도 새로 만든다
- *   setupSheets()               탭 세 개와 머리글, 카테고리 초기값을 만든다
+ *   setupSheets()               탭 네 개와 머리글, 카테고리 초기값을 만든다 (settings 탭은 서버가 처음 쓸 때도 만든다)
  *   initTokens()                쓰기 토큰과 읽기 토큰을 스크립트 속성에 만든다 (없을 때만)
  *   installDailyPurgeTrigger()  7일 지난 raw_signals를 매일 지우는 트리거를 건다
  *   installCoupangMailTrigger() 쿠팡 주문 메일을 10분마다 지메일에서 읽는 트리거를 건다
@@ -114,6 +114,27 @@ SheetRepo_.prototype.allTransactions = function () {
 };
 SheetRepo_.prototype.listCategories = function () {
   return this.readAll_('categories');
+};
+
+/** settings 탭. 없으면 create=true일 때만 머리글과 함께 만든다 (setupSheets를 다시 돌리지 않아도 되게). */
+SheetRepo_.prototype.settingsSheet_ = function (create) {
+  var sh = this.ss.getSheetByName('settings');
+  if (sh || !create) return sh;
+  var cols = SCHEMA_.settings;
+  sh = this.ss.insertSheet('settings');
+  sh.getRange(1, 1, 1, cols.length).setNumberFormat('@').setValues([cols]);
+  sh.setFrozenRows(1);
+  return sh;
+};
+SheetRepo_.prototype.getSetting = function (key) {
+  if (!this.settingsSheet_(false)) return null;
+  var row = this.findRow_('settings', 'key', key);
+  return row ? this.readRow_('settings', row) : null;
+};
+SheetRepo_.prototype.putSetting = function (obj) {
+  var sh = this.settingsSheet_(true);
+  var row = this.findRow_('settings', 'key', obj.key);
+  this.writeRow_('settings', row || sh.getLastRow() + 1, obj);
 };
 
 // ---- 웹 앱 입구 ----

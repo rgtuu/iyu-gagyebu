@@ -3,7 +3,8 @@
 
 import { won, timeLabel, isoKst, parseWonInput, memoText } from './format.js';
 import {
-  SOURCE_LABEL, QUICK_ICONS, QUICK_MAX, QUICK_REASON_MAX, quickIcon, normalizeQuick, moveItem, needsAmountCheck, needsAmount, isTopupCandidate,
+  SOURCE_LABEL, QUICK_ICONS, QUICK_MAX, QUICK_REASON_MAX, quickIcon, normalizeQuick, moveItem, sameQuick, quickSyncPlan,
+  RETRY_CODES, needsAmountCheck, needsAmount, isTopupCandidate,
   applyQueue, nextPendingId, parseRoute, flushQueue, newClientId,
 } from './logic.js';
 import { call, getConfig, setConfig, isConfigured } from './api.js';
@@ -25,6 +26,8 @@ const state = {
   cats: loadCats(),
   flushing: false,
   lastFlush: null,
+  quickOld: false, // 서버가 quick_set을 모름 (Apps Script를 아직 새 버전으로 올리지 않음)
+  redrawQuick: [], // 서버 목록이 늦게 왔을 때 버튼 줄만 다시 그리는 함수들
 };
 
 const app = document.getElementById('app');
@@ -79,16 +82,74 @@ function txAvatar(t) {
   return box;
 }
 
-/* ---------- 빠른 버튼 (FR-L11) ---------- */
-// 목록은 이 폰의 localStorage에만 둔다. 서버와 시트는 모른다. 없거나 깨졌으면 담배, 커피.
+/* ---------- 빠른 버튼 (FR-L11, FR-S11) ---------- */
+// 목록의 원본은 시트 settings 탭이고, 기기마다 사본(localStorage gb.quick)을 둔다.
+// 홈 화면 앱과 단축어가 여는 Safari 화면은 저장 공간이 따로라서 시트를 거쳐 같아진다.
+// 사본이 없거나 깨졌으면 담배, 커피. 서버를 새 버전으로 올리기 전에는 사본만 쓴다.
 const KEY_QUICK = 'gb.quick';
 
 function loadQuick() {
   try { return normalizeQuick(JSON.parse(localStorage.getItem(KEY_QUICK) || 'null')); } catch (e) { return normalizeQuick(null); }
 }
 
+const KEY_QUICK_DIRTY = 'gb.quick_dirty';
+
+function storeQuick(list) {
+  try { localStorage.setItem(KEY_QUICK, JSON.stringify(normalizeQuick(list))); return true; } catch (e) { return false; }
+}
+
+const quickDirty = () => localStorage.getItem(KEY_QUICK_DIRTY) || '';
+// 아직 못 보낸 빠른 버튼 변경. 예전 서버라 보낼 곳이 없으면 대기로 세지 않는다.
+const quickWaiting = () => Boolean(quickDirty()) && !state.quickOld;
+
+/** 설정에서 고친 목록: 이 기기 사본에 쓰고, 보낼 표시를 한 뒤 뒤에서 시트로 보낸다 (FR-S11). */
 function saveQuick(list) {
-  try { localStorage.setItem(KEY_QUICK, JSON.stringify(normalizeQuick(list))); } catch (e) { toast('저장하지 못했어요'); }
+  if (!storeQuick(list)) { toast('저장하지 못했어요'); return; }
+  try { localStorage.setItem(KEY_QUICK_DIRTY, Date.now().toString(36) + randomHex()); } catch (e) { /* 다음 저장 때 다시 */ }
+  flush();
+}
+
+/** 서버 목록을 이 기기 사본으로 쓴다. 바뀌었으면 보이는 버튼 줄만 다시 그린다. */
+function adoptQuick(list) {
+  const had = localStorage.getItem(KEY_QUICK) !== null;
+  if (had && sameQuick(list, loadQuick())) return;
+  storeQuick(list);
+  state.redrawQuick.forEach((f) => f());
+}
+
+/** list 응답의 quick을 받아 정한다 (logic.js quickSyncPlan). */
+async function applyServerQuick(server) {
+  if (server !== undefined) state.quickOld = false;
+  const plan = quickSyncPlan(server, { dirty: Boolean(quickDirty()), hasLocal: localStorage.getItem(KEY_QUICK) !== null });
+  if (plan === 'adopt') adoptQuick(server);
+  if (plan !== 'migrate') return;
+  try {
+    const r = await call('quick_set', { quick: loadQuick(), if_empty: true });
+    if (!quickDirty()) adoptQuick(r.quick);
+  } catch (e) { /* 다음에 목록을 받을 때 다시 */ }
+}
+
+/** 못 보낸 빠른 버튼 변경을 보낸다. 마지막 목록 하나만 보내면 된다. */
+async function syncQuick() {
+  const stamp = quickDirty();
+  if (!stamp) return;
+  try {
+    const r = await call('quick_set', { quick: loadQuick() });
+    state.quickOld = false;
+    if (quickDirty() === stamp) {
+      localStorage.removeItem(KEY_QUICK_DIRTY);
+      adoptQuick(r.quick);
+    }
+  } catch (e) {
+    const code = e.code || 'network';
+    if (code === 'unknown_action') { // 서버를 새 버전으로 올리면 그때 보낸다
+      if (!state.quickOld) { state.quickOld = true; state.redrawQuick.forEach((f) => f()); }
+    }
+    else if (!RETRY_CODES.has(code) && quickDirty() === stamp) {
+      localStorage.removeItem(KEY_QUICK_DIRTY);
+      toast(`빠른 버튼을 보내지 못했어요 (${code})`);
+    }
+  }
 }
 
 /** 빠른 버튼 그림 (토스페이스, img/emoji). */
@@ -150,6 +211,7 @@ async function loadList() {
     const r = await call('list');
     state.list = r;
     state.listError = null;
+    applyServerQuick(r.quick);
   } catch (e) {
     state.listError = e.code || 'network';
   }
@@ -179,6 +241,7 @@ async function flush() {
   try {
     const r = await flushQueue(queueStore, call);
     state.lastFlush = r;
+    if (!r.stopped) await syncQuick();
     if (r.dropped.length) toast(`보내지 못한 작업 ${r.dropped.length}건을 버렸어요 (${r.dropped[0].code})`);
     await refreshOps();
     if (r.sent > 0) await loadList();
@@ -199,7 +262,7 @@ function backBtn(label = '‹ 홈') {
 }
 
 function queueBadge() {
-  const n = state.ops.length;
+  const n = state.ops.length + (quickWaiting() ? 1 : 0);
   if (!n) return null;
   return h('div', { class: 'banner wait' }, `전송 대기 ${n}건`);
 }
@@ -379,14 +442,20 @@ function recordForm(tx, route) {
     form.append(labeled('이유', reasonInput));
     // 고정 버튼: 누르면 이유가 들어가고 바로 저장된다.
     // 빠른 버튼: 누르면 이유가 들어가고 바로 저장된다. 목록은 설정에서 고친다.
-    const quick = loadQuick();
-    if (quick.length) {
-      form.append(h('div', { class: 'quick' }, quick.map((q) => h('button', {
+    // 서버 목록이 늦게 오면 이 줄만 다시 그린다 (이유 칸 키보드가 닫히지 않게).
+    const quickRow = h('div', { class: 'quick' });
+    const fillQuick = () => {
+      const quick = loadQuick();
+      quickRow.hidden = !quick.length;
+      quickRow.replaceChildren(...quick.map((q) => h('button', {
         type: 'button', class: 'btn quick-btn',
         onclick: () => { reasonInput.value = q.reason; form.requestSubmit(); },
         'aria-label': q.reason,
-      }, quickFace(q)))));
-    }
+      }, quickFace(q))));
+    };
+    fillQuick();
+    form.append(quickRow);
+    state.redrawQuick.push(fillQuick);
   }
 
   form.append(h('div', { class: 'actions sticky one' }, h('button', { type: 'submit', class: 'btn primary' }, '저장')));
@@ -529,7 +598,7 @@ function renderSettings() {
     fontBox(),
     h('section', { class: 'box' },
       h('h2', { class: 'sec', text: '전송 대기' }),
-      h('p', { text: state.ops.length ? `${state.ops.length}건 대기 중` : '대기 중인 작업 없음' }),
+      h('p', { text: (() => { const n = state.ops.length + (quickWaiting() ? 1 : 0); return n ? `${n}건 대기 중` : '대기 중인 작업 없음'; })() }),
       h('button', { class: 'btn', onclick: () => { flush(); toast('보내는 중이에요'); } }, '지금 보내기')));
 }
 
@@ -553,9 +622,14 @@ function quickBox() {
     box.replaceChildren(h('h2', { class: 'sec', text: '빠른 버튼' }), ul,
       list.length < QUICK_MAX
         ? h('button', { type: 'button', class: 'add', onclick: () => quickSheet(-1, draw) }, h('span', { class: 'plus', 'aria-hidden': 'true', text: '+' }), '추가')
+        : null,
+      state.quickOld && quickDirty()
+        ? h('p', { class: 'qhint', text: '아직 이 기기에만 있어요. 서버 코드를 새 버전으로 올리면 단축어 화면에도 보여요.' })
         : null);
   };
   draw();
+  // 서버 목록이 늦게 오면 목록만 다시 그린다. 고치기 판이 열려 있으면 건드리지 않는다.
+  state.redrawQuick.push(() => { if (!document.querySelector('.sheet-wrap:not(.closing)')) draw(); });
   return box;
 }
 
@@ -629,6 +703,7 @@ function quickSheet(index, onDone) {
   reasonIn.addEventListener('input', showPrev);
 
   const close = () => {
+    wrap.classList.add('closing');
     wrap.classList.remove('open');
     document.documentElement.classList.remove('sheet-open');
     setTimeout(() => wrap.remove(), 220);
@@ -657,14 +732,19 @@ function quickSheet(index, onDone) {
       h('button', { type: 'button', class: 'btn primary', onclick: save }, '저장'),
       cur ? h('button', {
         type: 'button', class: 'btn danger',
-        onclick: () => { saveQuick(loadQuick().filter((_, i) => i !== index)); close(); onDone(); },
+        onclick: () => {
+          if (!confirm(`「${cur.reason}」 버튼을 지울까요?`)) return;
+          saveQuick(loadQuick().filter((_, i) => i !== index));
+          close();
+          onDone();
+        },
       }, '삭제') : null));
   const wrap = h('div', { class: 'sheet-wrap' }, h('div', { class: 'sheet-bg', onclick: close }), sheet);
   mark();
   setMode();
   document.body.append(wrap);
   document.documentElement.classList.add('sheet-open');
-  requestAnimationFrame(() => requestAnimationFrame(() => wrap.classList.add('open')));
+  requestAnimationFrame(() => requestAnimationFrame(() => { if (!wrap.classList.contains('closing')) wrap.classList.add('open'); }));
 }
 
 /** 글꼴: 머니그라피 파일을 이 기기에만 넣는다 (js/font.js). */
@@ -699,6 +779,7 @@ let renderSeq = 0;
 async function render() {
   const seq = ++renderSeq;
   const route = parseRoute(location.hash);
+  state.redrawQuick = [];
   document.querySelectorAll('.saved').forEach((x) => x.remove());
   document.querySelectorAll('.sheet-wrap').forEach((x) => x.remove());
   document.documentElement.classList.remove('sheet-open');
@@ -721,7 +802,7 @@ async function boot() {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') { flush(); loadList().then(() => parseRoute(location.hash).name === 'home' && render()); }
   });
-  setInterval(() => { if (state.ops.length) flush(); }, 30000);
+  setInterval(() => { if (state.ops.length || quickWaiting()) flush(); }, 30000);
   render();
   await Promise.all([loadList(), loadCategories()]);
   if (parseRoute(location.hash).name === 'home') render();

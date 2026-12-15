@@ -36,7 +36,7 @@ function hasLongDigitsOutsideAmounts(text) {
 class MemoryRepo {
   constructor(core) {
     this.core = core;
-    this.rows = { transactions: [], categories: [], raw_signals: [] };
+    this.rows = { transactions: [], categories: [], raw_signals: [], settings: [] };
     for (const c of core.categorySeedRows_()) this.rows.categories.push(core.serializeRow_('categories', c));
   }
   col(table, field) { return this.core.SCHEMA_[table].indexOf(field); }
@@ -58,6 +58,13 @@ class MemoryRepo {
   insertRawSignal(rs) { this.rows.raw_signals.push(this.core.serializeRow_('raw_signals', rs)); }
   allTransactions() { return this.rows.transactions.map((r) => this.core.deserializeRow_('transactions', r)); }
   listCategories() { return this.rows.categories.map((r) => this.core.deserializeRow_('categories', r)); }
+  getSetting(key) { return this.find('settings', 'key', key); }
+  putSetting(obj) {
+    const i = this.col('settings', 'key');
+    const idx = this.rows.settings.findIndex((r) => r[i] === obj.key);
+    const row = this.core.serializeRow_('settings', obj);
+    if (idx < 0) this.rows.settings.push(row); else this.rows.settings[idx] = row;
+  }
   rawSignals() { return this.rows.raw_signals.map((r) => this.core.deserializeRow_('raw_signals', r)); }
 }
 
