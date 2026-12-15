@@ -110,9 +110,50 @@ export function isTopupCandidate(tx) {
 export function statusAfterEdit(tx, amountGiven) {
   if (tx.status === 'PARSE_FAILED' && !amountGiven) return 'PARSE_FAILED';
   if (tx.reason && String(tx.reason).trim()) return 'DONE';
-  if (tx.kind === 'TOPUP' || tx.kind === 'DEPOSIT') return 'DONE';
+  if (tx.kind === 'TOPUP' || tx.kind === 'DEPOSIT' || tx.kind === 'TRANSFER') return 'DONE';
   if (tx.source === 'COUPANG') return 'DONE';
   return 'PENDING_REASON';
+}
+
+/* ---------- 주간 보고, 정산, 내 계좌 이동 (FR-R01~R20) ---------- */
+
+/** 사용자가 누른 정산: 입금의 카테고리 칸에 글자 「정산」 (사양서 v1.3). */
+export const SETTLE = '정산';
+export const isSettled = (tx) => tx.kind === 'DEPOSIT' && tx.category_id === SETTLE;
+
+/** 서버가 보고, 정산, 내 계좌 이동을 아는지. 예전 서버의 list에는 features가 없다. */
+export function serverHas(list, feature) {
+  return Boolean(list && Array.isArray(list.features) && list.features.includes(feature));
+}
+
+/** 「내 계좌 이동」을 되돌릴 때의 종류. 서버가 related_id에 'kind:PAYMENT'처럼 적어 둔다. */
+export function transferUndoKind(tx) {
+  const m = /^kind:(PAYMENT|REFUND|TOPUP|DEPOSIT)$/.exec(String(tx.related_id || ''));
+  return m ? m[1] : 'PAYMENT';
+}
+
+/** 'YYYY-MM-DD' -> '12/14' */
+export function shortDay(id) {
+  const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(String(id || ''));
+  return m ? `${Number(m[1])}/${Number(m[2])}` : '';
+}
+
+/** 주 이름: 「12/14 ~ 12/20」 */
+export function weekLabel(w) {
+  return w ? `${shortDay(w.week)} ~ ${shortDay(w.week_end)}` : '';
+}
+
+/**
+ * 막대 길이 (0~100). 가장 큰 값이 100. 음수(환불이 더 큰 주)와 0은 0.
+ * 0보다 크면 너무 짧아 안 보이지 않게 최소 2.
+ */
+export function barPercents(values) {
+  const max = Math.max(0, ...values.map((v) => Number(v) || 0));
+  return values.map((v) => {
+    const n = Number(v) || 0;
+    if (n <= 0 || max <= 0) return 0;
+    return Math.max(2, Math.round((n / max) * 100));
+  });
 }
 
 const byOccurredDesc = (a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at);
@@ -183,7 +224,7 @@ export function nextPendingId(list, excludeId) {
 }
 
 /**
- * 해시 주소 해석: #/  #/r/<id>[?chain=1]  #/new  #/settings
+ * 해시 주소 해석: #/  #/r/<id>[?chain=1]  #/new  #/settings  #/report[/<주>[/<카테고리>]]
  * 문자 원문은 주소에 싣지 않는다 (Safari 방문 기록에 남기 때문). 단축어는 ingest를 먼저 보내고 id로만 연다.
  */
 export function parseRoute(hash) {
@@ -196,6 +237,8 @@ export function parseRoute(hash) {
   if (m) return { name: 'record', id: m[1], chain: q.get('chain') === '1' };
   if (path === '/new') return { name: 'new' };
   if (path === '/settings') return { name: 'settings' };
+  const r = /^\/report(?:\/(\d{4}-\d{2}-\d{2})(?:\/([a-z_]{1,20}))?)?$/.exec(path);
+  if (r) return { name: 'report', week: r[1] || null, cat: r[2] || null };
   return { name: 'home' };
 }
 

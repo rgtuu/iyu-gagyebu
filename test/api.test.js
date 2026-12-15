@@ -357,17 +357,21 @@ test('get: 기록 한 건, 읽기 토큰도 됨, 없으면 not_found', () => {
   assert.equal(env.post({ token: env.tokens.write, action: 'get', id: 'NOPE' }).error, 'not_found');
 });
 
-test('categories: 초기값 11개, gift와 etc의 is_discretionary는 미정(null)', () => {
+test('categories: 처음 요청 때 8개를 넣고 옛 11개는 숨김 (지우지 않음), 두 번째부터는 쓰지 않음', () => {
   const env = makeEnv();
   const r = env.post({ token: env.tokens.read, action: 'categories' });
-  assert.equal(r.categories.length, 11);
-  assert.deepEqual(r.categories.map((c) => c.id), ['meal', 'delivery', 'cafe_snack', 'grocery', 'transport', 'shopping', 'subscription', 'leisure', 'health', 'gift', 'etc']);
+  const active = r.categories.filter((c) => !c.hidden);
+  assert.deepEqual(active.map((c) => c.name), ['식비', '카페', '담배', '편의점', '쇼핑', '생활', '구독', '기타']);
+  assert.deepEqual(active.map((c) => c.id), ['food', 'cafe', 'tobacco', 'cvs', 'shop', 'living', 'sub', 'other']);
+  assert.equal(r.categories.length, 19, '옛 11개가 숨겨진 채로 남음');
+  assert.ok(r.categories.filter((c) => c.hidden).every((c) => c.order > 100));
   const byId = Object.fromEntries(r.categories.map((c) => [c.id, c]));
-  assert.equal(byId.meal.is_discretionary, true);
-  assert.equal(byId.grocery.is_discretionary, false);
-  assert.equal(byId.gift.is_discretionary, null);
-  assert.equal(byId.etc.is_discretionary, null);
-  assert.equal(env.get({ token: env.tokens.read, what: 'categories' }).categories.length, 11);
+  assert.equal(byId.food.is_discretionary, true);
+  assert.equal(byId.living.is_discretionary, false);
+  assert.equal(byId.other.is_discretionary, null);
+  const before = JSON.stringify(env.repo.rows.categories);
+  assert.equal(env.get({ token: env.tokens.read, what: 'categories' }).categories.length, 19);
+  assert.equal(JSON.stringify(env.repo.rows.categories), before);
 });
 
 test('GET 동기화: 커서로 이어 받으면 빠짐도 겹침도 없음', () => {

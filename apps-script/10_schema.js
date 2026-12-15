@@ -13,15 +13,20 @@ var SCHEMA_ = {
   categories: ['id', 'name', 'order', 'hidden', 'is_discretionary'],
   raw_signals: ['id', 'transaction_id', 'source_hint', 'raw_masked', 'raw_hash', 'received_at', 'expires_at'],
   // 앱 설정. 한 줄에 하나 (key=quick: 빠른 버튼 목록 JSON, FR-S11). 없으면 서버가 처음 쓸 때 만든다.
-  settings: ['key', 'value', 'updated_at']
+  settings: ['key', 'value', 'updated_at'],
+  // 주간 보고 (월~일). 한 주에 한 줄. 없으면 서버가 처음 쓸 때 만든다.
+  // by_category, check_items, settlements는 JSON 글자. 숫자는 서버가 기록에서 계산한다.
+  reports: ['week', 'week_end', 'total', 'spend', 'settled', 'income', 'by_category', 'text', 'check_items',
+    'settlements', 'generated_at', 'updated_at']
 };
 
-var KINDS_ = ['PAYMENT', 'REFUND', 'TOPUP', 'DEPOSIT'];
+// TRANSFER: 내 계좌 사이 이동. 소비에도 들어온 돈에도 넣지 않는다.
+var KINDS_ = ['PAYMENT', 'REFUND', 'TOPUP', 'DEPOSIT', 'TRANSFER'];
 var SOURCES_ = ['HANA_CARD', 'HANA_BANK', 'KAKAOPAY', 'COUPANG', 'MANUAL'];
 var STATUSES_ = ['PENDING_REASON', 'DONE', 'PARSE_FAILED'];
 var PAY_METHODS_ = ['COUPAY_MONEY', 'OTHER'];
 
-var NUMBER_FIELDS_ = { amount: true, amount_parsed: true, order: true };
+var NUMBER_FIELDS_ = { amount: true, amount_parsed: true, order: true, total: true, spend: true, settled: true, income: true };
 var BOOL_FIELDS_ = { deleted: true, hidden: true, is_discretionary: true };
 
 var MERCHANT_MAX_ = 60;
@@ -29,24 +34,44 @@ var REASON_MAX_ = 200;
 var MEMO_MAX_ = 200;
 
 // is_discretionary: true = 줄일 수 있는 지출. null = 아직 정하지 않음.
-// TODO: gift와 etc의 is_discretionary는 사용자가 정해야 한다.
+// 주간 보고용 카테고리 8개 (사용자 결정 2026-12-15). 새 시트는 이것으로 시작한다.
 var CATEGORY_SEED_ = [
-  { id: 'meal', name: '식당', is_discretionary: true },
-  { id: 'delivery', name: '배달', is_discretionary: true },
-  { id: 'cafe_snack', name: '카페 간식', is_discretionary: true },
-  { id: 'grocery', name: '장보기 생필품', is_discretionary: false },
-  { id: 'transport', name: '교통', is_discretionary: false },
-  { id: 'shopping', name: '쇼핑', is_discretionary: true },
-  { id: 'subscription', name: '구독 통신', is_discretionary: false },
-  { id: 'leisure', name: '문화 여가', is_discretionary: true },
-  { id: 'health', name: '건강 의료', is_discretionary: false },
-  { id: 'gift', name: '경조사 선물', is_discretionary: null },
-  { id: 'etc', name: '기타', is_discretionary: null }
+  { id: 'food', name: '식비', is_discretionary: true },
+  { id: 'cafe', name: '카페', is_discretionary: true },
+  { id: 'tobacco', name: '담배', is_discretionary: true },
+  { id: 'cvs', name: '편의점', is_discretionary: true },
+  { id: 'shop', name: '쇼핑', is_discretionary: true },
+  { id: 'living', name: '생활', is_discretionary: false },
+  { id: 'sub', name: '구독', is_discretionary: false },
+  { id: 'other', name: '기타', is_discretionary: null }
+];
+
+// 처음 설치 때 넣던 카테고리 11개. 지우지 않고 숨긴다 (ensureCategorySet_).
+// 이 id가 붙은 기록은 합계에서 오른쪽 새 카테고리로 센다.
+var LEGACY_CATEGORIES_ = [
+  { id: 'meal', name: '식당', to: 'food' },
+  { id: 'delivery', name: '배달', to: 'food' },
+  { id: 'cafe_snack', name: '카페 간식', to: 'cafe' },
+  { id: 'grocery', name: '장보기 생필품', to: 'living' },
+  { id: 'transport', name: '교통', to: 'living' },
+  { id: 'shopping', name: '쇼핑', to: 'shop' },
+  { id: 'subscription', name: '구독 통신', to: 'sub' },
+  { id: 'leisure', name: '문화 여가', to: 'other' },
+  { id: 'health', name: '건강 의료', to: 'living' },
+  { id: 'gift', name: '경조사 선물', to: 'other' },
+  { id: 'etc', name: '기타', to: 'other' }
 ];
 
 function categorySeedRows_() {
   return CATEGORY_SEED_.map(function (c, i) {
     return { id: c.id, name: c.name, order: i + 1, hidden: false, is_discretionary: c.is_discretionary };
+  });
+}
+
+/** 예전 시트의 카테고리 탭 모양 (테스트가 지금 쓰는 시트를 흉내 낼 때 쓴다). */
+function legacyCategoryRows_() {
+  return LEGACY_CATEGORIES_.map(function (c, i) {
+    return { id: c.id, name: c.name, order: i + 1, hidden: false, is_discretionary: null };
   });
 }
 

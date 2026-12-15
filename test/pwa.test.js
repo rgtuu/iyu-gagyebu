@@ -313,3 +313,53 @@ test('서버의 빠른 버튼 검사와 앱의 검사가 같은 목록을 받아
   assert.equal(res.ok, true);
   assert.deepEqual(normalizeQuick(res.quick), normalizeQuick(all));
 });
+
+test('주간 보고 주소: #/report, #/report/<월요일>, #/report/<월요일>/<카테고리>', async () => {
+  const { parseRoute } = await load('logic.js');
+  assert.deepEqual(parseRoute('#/report'), { name: 'report', week: null, cat: null });
+  assert.deepEqual(parseRoute('#/report/2026-12-14'), { name: 'report', week: '2026-12-14', cat: null });
+  assert.deepEqual(parseRoute('#/report/2026-12-14/food'), { name: 'report', week: '2026-12-14', cat: 'food' });
+  assert.deepEqual(parseRoute('#/report/2026-12-14/none'), { name: 'report', week: '2026-12-14', cat: 'none' });
+  assert.deepEqual(parseRoute('#/report/x/<b>'), { name: 'home' });
+});
+
+test('보고 막대: 가장 큰 값이 100, 0과 음수는 0, 작은 값도 최소 2', async () => {
+  const { barPercents, weekLabel, shortDay } = await load('logic.js');
+  assert.deepEqual(barPercents([12000, 4500, 3000, 0, -500, 10]), [100, 38, 25, 0, 0, 2]);
+  assert.deepEqual(barPercents([0, 0]), [0, 0]);
+  assert.deepEqual(barPercents([]), []);
+  assert.equal(shortDay('2026-12-07'), '12/7');
+  assert.equal(weekLabel({ week: '2026-12-14', week_end: '2026-12-20' }), '12/14 ~ 12/20');
+});
+
+test('정산과 내 계좌 이동: 정산은 입금의 「정산」만, 이동은 이유 없이 DONE, 되돌리면 적어 둔 종류', async () => {
+  const { isSettled, serverHas, transferUndoKind, statusAfterEdit, applyQueue } = await load('logic.js');
+  assert.equal(isSettled({ kind: 'DEPOSIT', category_id: '정산' }), true);
+  assert.equal(isSettled({ kind: 'PAYMENT', category_id: '정산' }), false);
+  assert.equal(isSettled({ kind: 'DEPOSIT', category_id: '' }), false);
+  assert.equal(serverHas({ features: ['report', 'settle'] }, 'settle'), true);
+  assert.equal(serverHas({}, 'report'), false, '예전 서버');
+  assert.equal(serverHas(null, 'report'), false);
+  assert.equal(transferUndoKind({ related_id: 'kind:DEPOSIT' }), 'DEPOSIT');
+  assert.equal(transferUndoKind({ related_id: '' }), 'PAYMENT');
+  assert.equal(transferUndoKind({ related_id: 'kind:EVIL' }), 'PAYMENT');
+  assert.equal(statusAfterEdit({ kind: 'TRANSFER', reason: '', source: 'HANA_BANK', status: 'PENDING_REASON' }, false), 'DONE');
+  const list = {
+    recent: [{ id: 'A', kind: 'PAYMENT', source: 'HANA_BANK', status: 'PENDING_REASON', reason: '', occurred_at: '2026-12-14T10:00:00+09:00' }],
+    pending: [{ id: 'A', kind: 'PAYMENT', source: 'HANA_BANK', status: 'PENDING_REASON', reason: '', occurred_at: '2026-12-14T10:00:00+09:00' }],
+    failed: [],
+  };
+  const v = applyQueue(list, [{ action: 'update', body: { id: 'A', kind: 'TRANSFER' } }], '2026-12-14T11:00:00+09:00');
+  assert.equal(v.recent[0].kind, 'TRANSFER');
+  assert.equal(v.pending.length, 0, '이동으로 바꾸면 이유 비어 있음에서 빠짐');
+});
+
+test('보고 화면 파일이 서비스 워커 버전과 함께 올라감', () => {
+  const fs = require('node:fs');
+  const root = path.join(__dirname, '..', 'pwa');
+  const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
+  assert.match(sw, /const VERSION = 'v20';/);
+  const app = fs.readFileSync(path.join(root, 'js', 'app.js'), 'utf8');
+  assert.ok(app.includes("call('report_get'"));
+  assert.ok(!/innerHTML/.test(app), '서버 글자는 textContent로만');
+});

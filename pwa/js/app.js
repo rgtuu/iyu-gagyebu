@@ -1,4 +1,4 @@
-// 가계부 PWA: 홈(#/), 기록 입력(#/r/<id>), 직접 입력(#/new), 설정(#/settings).
+// 가계부 PWA: 홈(#/), 기록 입력(#/r/<id>), 직접 입력(#/new), 설정(#/settings), 주간 보고(#/report).
 // 화면의 모든 글자는 textContent로 넣는다 (사용자 글자와 서버 글자를 HTML로 해석하지 않는다).
 
 import { won, timeLabel, isoKst, parseWonInput, memoText } from './format.js';
@@ -6,6 +6,7 @@ import {
   SOURCE_LABEL, QUICK_ICONS, QUICK_MAX, QUICK_REASON_MAX, quickIcon, normalizeQuick, moveItem, sameQuick, quickSyncPlan,
   RETRY_CODES, needsAmountCheck, needsAmount, isTopupCandidate,
   applyQueue, nextPendingId, parseRoute, flushQueue, newClientId,
+  SETTLE, isSettled, serverHas, transferUndoKind, shortDay, weekLabel, barPercents,
 } from './logic.js';
 import { call, getConfig, setConfig, isConfigured } from './api.js';
 import { queueStore } from './queue.js';
@@ -13,10 +14,10 @@ import { loadSavedFont, saveFontFile, removeFont, hasFont } from './font.js';
 import { brandFor } from './brands.js';
 
 const KEY_CATS = 'gb.categories';
+// 주간 보고 카테고리 8개 (사용자 결정 2026-12-15). 서버 categories를 받으면 그것으로 바뀐다.
 const DEFAULT_CATS = [
-  ['meal', '식당'], ['delivery', '배달'], ['cafe_snack', '카페 간식'], ['grocery', '장보기 생필품'],
-  ['transport', '교통'], ['shopping', '쇼핑'], ['subscription', '구독 통신'], ['leisure', '문화 여가'],
-  ['health', '건강 의료'], ['gift', '경조사 선물'], ['etc', '기타'],
+  ['food', '식비'], ['cafe', '카페'], ['tobacco', '담배'], ['cvs', '편의점'],
+  ['shop', '쇼핑'], ['living', '생활'], ['sub', '구독'], ['other', '기타'],
 ].map(([id, name], i) => ({ id, name, order: i + 1, hidden: false }));
 
 const state = {
@@ -28,6 +29,8 @@ const state = {
   lastFlush: null,
   quickOld: false, // 서버가 quick_set을 모름 (Apps Script를 아직 새 버전으로 올리지 않음)
   redrawQuick: [], // 서버 목록이 늦게 왔을 때 버튼 줄만 다시 그리는 함수들
+  report: null, // { key, data } 마지막으로 받은 보고 화면 (메모리에만)
+  reportError: null,
 };
 
 const app = document.getElementById('app');
@@ -187,9 +190,12 @@ function loadCats() {
 }
 
 function catName(id) {
+  if (id === 'none') return '미분류';
   const c = state.cats.find((x) => x.id === id);
   return c ? c.name : '';
 }
+
+const activeCats = () => state.cats.filter((c) => !c.hidden).sort((a, b) => (a.order || 0) - (b.order || 0));
 
 function view() {
   return applyQueue(state.list, state.ops, isoKst(Date.now()));
@@ -245,6 +251,7 @@ async function flush() {
     if (r.dropped.length) toast(`보내지 못한 작업 ${r.dropped.length}건을 버렸어요 (${r.dropped[0].code})`);
     await refreshOps();
     if (r.sent > 0) await loadList();
+    if (r.sent > 0 && parseRoute(location.hash).name === 'report') { state.report = null; render(); }
   } finally {
     state.flushing = false;
     if (parseRoute(location.hash).name === 'home') render();
@@ -267,11 +274,30 @@ function queueBadge() {
   return h('div', { class: 'banner wait' }, `전송 대기 ${n}건`);
 }
 
-// 홈 위쪽: 왼쪽에 아이콘과 같은 파란 원화 기호, 오른쪽에 설정 톱니바퀴.
+/** 막대 그래프 그림 (보고 화면 버튼). 글자 없이 막대 셋. */
+function chartIcon() {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('class', 'chart-ic');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const [x, y, hh] of [[3, 12, 9], [10, 4, 17], [17, 8, 13]]) {
+    const r = document.createElementNS(NS, 'rect');
+    r.setAttribute('x', x); r.setAttribute('y', y); r.setAttribute('width', 4.5); r.setAttribute('height', hh); r.setAttribute('rx', 2);
+    svg.append(r);
+  }
+  return svg;
+}
+
+const hasReport = () => serverHas(state.list, 'report');
+
+// 홈 위쪽: 왼쪽에 아이콘과 같은 파란 원화 기호, 오른쪽에 보고 그래프와 설정 톱니바퀴.
 function homeBar() {
   return h('header', { class: 'topbar home' },
     h('h1', { class: 'home-mark' }, h('img', { class: 'won-mark', src: 'img/won-mark.png', alt: '가계부', width: '41', height: '34' })),
-    h('button', { class: 'gear-btn', 'aria-label': '설정', onclick: () => go('#/settings') }, emoji('gear')));
+    h('span', { class: 'tb-icons' },
+      hasReport() ? h('button', { class: 'gear-btn chart-btn', 'aria-label': '주간 보고', onclick: () => go('#/report') }, chartIcon()) : null,
+      h('button', { class: 'gear-btn', 'aria-label': '설정', onclick: () => go('#/settings') }, emoji('gear'))));
 }
 
 function setupNeeded() {
@@ -344,21 +370,29 @@ function homeSkeleton() {
   ];
 }
 
+/** 이번 주, 이번 달 칸. 서버가 보고를 알면 누르면 보고 화면으로 간다. */
 function sumBox(label, n) {
-  return h('div', { class: 'sum' }, h('span', { class: 'sum-l', text: label }), h('span', { class: 'sum-v', text: won(n) }));
+  const kids = [h('span', { class: 'sum-l', text: label }), h('span', { class: 'sum-v', text: won(n) })];
+  if (!hasReport()) return h('div', { class: 'sum' }, ...kids);
+  return h('button', { class: 'sum tap', onclick: () => go('#/report') }, ...kids);
 }
 
 function txRow(t, now, failed) {
   const local = String(t.id).startsWith('local:');
-  const kindTag = t.kind === 'TOPUP' ? '충전' : t.kind === 'DEPOSIT' ? '입금' : t.kind === 'REFUND' ? '환불' : '';
-  const noReason = failed ? '금액을 읽지 못했어요' : t.kind === 'TOPUP' ? '충전' : t.kind === 'DEPOSIT' ? '입금' : ''; // 이유 없는 결제는 빈칸으로 둔다 (사용자 결정 2026-12-14)
+  const kindTag = t.kind === 'TOPUP' ? '충전' : t.kind === 'DEPOSIT' ? '입금' : t.kind === 'REFUND' ? '환불' : t.kind === 'TRANSFER' ? '이동' : '';
+  const noReason = failed ? '금액을 읽지 못했어요' : t.kind === 'TOPUP' ? '충전' : t.kind === 'DEPOSIT' ? '입금' : t.kind === 'TRANSFER' ? '내 계좌 이동' : ''; // 이유 없는 결제는 빈칸으로 둔다 (사용자 결정 2026-12-14)
   // 쿠팡 주문은 이유 대신 메모(상품명)를 크게 보인다.
   const memo = memoText(t.memo);
   const memoAsReason = !t.reason && t.source === 'COUPANG' && memo;
   const reason = t.reason || memoAsReason ? h('span', { class: 'r', text: t.reason || memo }) : h('span', { class: 'r none', text: noReason });
   const src = SOURCE_LABEL[t.source] || t.source;
   // 목록에는 출처(은행 이름)를 빼고 가맹점만 보인다. 가맹점이 없을 때만 출처를 쓴다 (사용자 결정 2026-12-14).
-  const sub = [t.merchant || src, catName(t.category_id), t.reason || memoAsReason ? '' : memo].filter(Boolean).join(' / ');
+  // 입금에는 카테고리를 보이지 않는다: 정산인지 아닌지 목록에서 알 수 없게 한다 (사용자 결정 2026-12-15).
+  const cat = t.kind === 'DEPOSIT' || t.kind === 'TRANSFER' ? '' : catName(t.category_id);
+  const sub = [t.merchant || src, cat, t.reason || memoAsReason ? '' : memo].filter(Boolean).join(' / ');
+  // 입금은 앞에 +를 붙이고 하늘색 (사용자 결정 2026-12-15). 내 계좌 이동은 흐리게.
+  const amtText = failed ? '₩?' : (t.kind === 'DEPOSIT' ? '+' : '') + won(Math.abs(t.amount));
+  const amtClass = 'amt' + (t.kind === 'DEPOSIT' ? ' dep' : t.kind === 'REFUND' ? ' plus' : t.kind === 'TRANSFER' ? ' moved' : '');
   return h('li', null, h('button', {
     class: 'tx' + (failed ? ' failed' : '') + (t._queued ? ' queued' : ''),
     onclick: () => (local ? toast('아직 보내는 중이라 고칠 수 없어요') : go(`#/r/${t.id}`)),
@@ -366,7 +400,7 @@ function txRow(t, now, failed) {
   txAvatar(t),
   h('span', { class: 'tx-main' }, reason, h('span', { class: 'sub', text: sub })),
   h('span', { class: 'tx-side' },
-    h('span', { class: 'amt' + (t.kind === 'DEPOSIT' || t.kind === 'REFUND' ? ' plus' : ''), text: failed ? '₩?' : won(Math.abs(t.amount)) }),
+    h('span', { class: amtClass, text: amtText }),
     h('span', { class: 'sub', text: [kindTag, t._queued ? '대기' : '', timeLabel(t.occurred_at, now)].filter(Boolean).join(' ') }))));
 }
 
@@ -438,6 +472,8 @@ function recordForm(tx, route) {
   const reasonInput = askReason ? h('input', {
     class: 'field reason', maxLength: 200, value: t.reason || '', enterkeyhint: 'done', 'aria-label': '이유',
   }) : null;
+  // 입금과 내 계좌 이동에는 빠른 버튼(담배, 커피)을 두지 않는다.
+  const quickFits = isNew || (t.kind !== 'DEPOSIT' && t.kind !== 'TRANSFER');
   if (reasonInput) {
     form.append(labeled('이유', reasonInput));
     // 고정 버튼: 누르면 이유가 들어가고 바로 저장된다.
@@ -453,12 +489,43 @@ function recordForm(tx, route) {
         'aria-label': q.reason,
       }, quickFace(q))));
     };
-    fillQuick();
-    form.append(quickRow);
-    state.redrawQuick.push(fillQuick);
+    if (quickFits) {
+      fillQuick();
+      form.append(quickRow);
+      state.redrawQuick.push(fillQuick);
+    }
+  }
+
+  // 입금: 「정산」 버튼. 누르면 이유 칸 글자와 함께 정산으로 표시하고, 다시 누르면 푼다 (사용자 결정 2026-12-15).
+  // 목록에는 정산 표시가 보이지 않는다. 적은 이유는 일요일 보고 때 Claude가 정산을 맞추는 단서가 된다.
+  if (!isNew && t.kind === 'DEPOSIT' && serverHas(state.list, 'settle')) {
+    const on = isSettled(t);
+    form.append(h('button', {
+      type: 'button', class: 'btn settle' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false',
+      onclick: async () => {
+        const body = { id: t.id, category_id: on ? '' : SETTLE };
+        if (reasonInput) body.reason = reasonInput.value.trim();
+        await enqueue('update', body);
+        toast(on ? '정산을 풀었어요' : '정산으로 표시했어요');
+        leave(route, t.id);
+      },
+    }, on ? '정산 ✓' : '정산'));
   }
 
   form.append(h('div', { class: 'actions sticky one' }, h('button', { type: 'submit', class: 'btn primary' }, '저장')));
+
+  // 내 계좌 사이 이동은 합계에서 뺀다 (TRANSFER). 하나은행 문자는 카드인지 이체인지 알 수 없어 사람이 표시한다.
+  if (!isNew && t.kind !== 'TOPUP' && serverHas(state.list, 'transfer')) {
+    const moved = t.kind === 'TRANSFER';
+    form.append(h('button', {
+      type: 'button', class: 'btn ghost',
+      onclick: async () => {
+        await enqueue('update', { id: t.id, kind: moved ? transferUndoKind(t) : 'TRANSFER' });
+        toast(moved ? '되돌렸어요' : '내 계좌 이동으로 바꿨어요');
+        leave(route, t.id);
+      },
+    }, moved ? '내 계좌 이동 취소' : '내 계좌 이동'));
+  }
 
   if (!isNew && isTopupCandidate(t)) {
     form.append(h('button', {
@@ -558,6 +625,147 @@ function nextAfter(id) {
   return i >= 0 && asc[i + 1] ? asc[i + 1].id : (i < 0 ? nextPendingId(v, id) : null);
 }
 
+/* ---------- S4 주간 보고 (FR-R01~R20) ---------- */
+// 합계는 서버가 기록에서 계산한다. Claude 보고 글이 없는 주도 숫자와 막대는 보인다.
+
+async function loadReport(week) {
+  const key = week || 'now';
+  if (state.report && state.report.key === key) return state.report.data;
+  const r = await call('report_get', week ? { weeks: 5, week } : { weeks: 5 }, 10000);
+  if (Array.isArray(r.categories) && r.categories.length) {
+    // 보고 화면의 카테고리 이름을 이 기기 사본에도 반영한다 (숨긴 옛 카테고리 이름은 그대로 둔다).
+    const known = new Map(state.cats.map((c) => [c.id, c]));
+    r.categories.forEach((c, i) => known.set(c.id, { ...known.get(c.id), id: c.id, name: c.name, order: i + 1, hidden: false }));
+    state.cats = [...known.values()];
+  }
+  state.report = { key, data: r };
+  return r;
+}
+
+async function renderReport(route) {
+  if (!isConfigured()) return setupNeeded();
+  const title = route.cat ? catName(route.cat) || '카테고리' : '주간 보고';
+  const shell = (...kids) => h('main', { class: 'page' }, topbar(title, route.cat
+    ? h('button', { class: 'tb-side link', onclick: () => go(`#/report/${route.week}`) }, '‹ 보고')
+    : backBtn()), ...kids);
+  let data = state.report && state.report.key === (route.week || 'now') ? state.report.data : null;
+  if (!data) {
+    app.replaceChildren(shell(h('p', { class: 'muted center', text: '불러오는 중…' })));
+    try {
+      data = await loadReport(route.week);
+    } catch (e) {
+      const code = e.code || 'network';
+      return shell(h('p', { class: 'muted center', text: code === 'unknown_action' ? '서버를 새 버전으로 올리면 보여요' : `불러오지 못했어요 (${code})` }));
+    }
+    const now = parseRoute(location.hash);
+    if (now.name !== 'report' || now.week !== route.week || now.cat !== route.cat) return null;
+  }
+  return route.cat ? reportCategory(data, route, shell) : reportMain(data, shell);
+}
+
+function reportMain(data, shell) {
+  const d = data.detail;
+  // 최근 5주: 세로 막대. 고른 주는 진한 파랑. 누르면 그 주로 바뀐다.
+  const heights = barPercents(data.weeks.map((w) => w.total));
+  const weeks = h('div', { class: 'wbars' }, ...data.weeks.map((w, i) => h('button', {
+    class: 'wbar' + (w.week === d.week ? ' sel' : ''), 'aria-label': `${weekLabel(w)} ${won(w.total)}`,
+    onclick: () => go(i === data.weeks.length - 1 ? '#/report' : `#/report/${w.week}`),
+  },
+  h('span', { class: 'wbar-v', text: manWon(w.total) }),
+  h('span', { class: 'wbar-track' }, (() => { const f = h('span', { class: 'wbar-fill' }); f.style.height = heights[i] + '%'; return f; })()),
+  h('span', { class: 'wbar-l', text: shortDay(w.week) }))));
+
+  // 고른 주: 합계와 카테고리 가로 막대. 가장 큰 카테고리만 진한 색.
+  const cats = d.by_category.filter((c) => c.amount !== 0);
+  const widths = barPercents(cats.map((c) => c.amount));
+  const top = cats.length && cats[0].amount > 0 ? cats[0].id : null;
+  const bars = h('ul', { class: 'cbars' }, ...cats.map((c, i) => {
+    const fill = h('span', { class: 'cbar-fill' });
+    fill.style.width = widths[i] + '%';
+    return h('li', null, h('button', {
+      class: 'cbar' + (c.id === top ? ' top' : '') + (c.id === 'none' ? ' none' : ''),
+      onclick: () => go(`#/report/${d.week}/${c.id}`),
+    },
+    h('span', { class: 'cbar-head' }, h('span', { class: 'cbar-name', text: c.name }), h('span', { class: 'cbar-amt', text: won(c.amount) })),
+    h('span', { class: 'cbar-track' }, fill)));
+  }));
+  const extra = [];
+  if (d.settled) extra.push(`정산 -${won(d.settled)}`);
+  if (d.income) extra.push(`들어온 돈 ${won(d.income)}`);
+
+  const week = h('section', { class: 'box rp-week' },
+    h('p', { class: 'rp-range', text: weekLabel(d) }),
+    h('p', { class: 'rp-total', text: won(d.total) }),
+    extra.length ? h('p', { class: 'rp-extra', text: extra.join('   ') }) : null,
+    cats.length ? bars : h('p', { class: 'muted', text: '이 주에는 쓴 돈이 없어요' }));
+
+  const kids = [h('section', { class: 'box rp-weeks' }, h('h2', { class: 'sec', text: '최근 5주' }), weeks), week];
+  if (d.report) {
+    const rp = h('section', { class: 'box rp-text' }, h('h2', { class: 'sec', text: '보고' }), h('p', { class: 'rp-body', text: d.report.text || '' }));
+    if (d.report.check_items && d.report.check_items.length) {
+      rp.append(h('h3', { class: 'rp-sub', text: '확인할 것' }), h('ul', { class: 'rp-checks' }, ...d.report.check_items.map((x) => h('li', { text: x }))));
+    }
+    kids.push(rp);
+  }
+  const qb = queueBadge();
+  if (qb) kids.unshift(qb);
+  return shell(...kids);
+}
+
+/** 「19.5만」처럼 짧게. 만 원 밑은 그대로. */
+function manWon(n) {
+  const v = Number(n) || 0;
+  if (Math.abs(v) < 10000) return v ? String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ',') : '0';
+  const m = Math.round(v / 1000) / 10;
+  return (Number.isInteger(m) ? String(m) : m.toFixed(1)) + '만';
+}
+
+/** 카테고리 하나의 기록 목록. 줄을 누르면 카테고리를 고르고, 그 가게를 기억한다. */
+function reportCategory(data, route, shell) {
+  const rows = data.detail.transactions.filter((t) => t.cat === route.cat);
+  const now = Date.now();
+  const list = h('ul', { class: 'txlist' }, ...rows.map((t) => h('li', null, h('button', {
+    class: 'tx', onclick: () => categorySheet(t),
+  },
+  txAvatar(t),
+  h('span', { class: 'tx-main' },
+    h('span', { class: 'r' + (t.reason || memoText(t.memo) ? '' : ' none'), text: t.reason || memoText(t.memo) || t.merchant || '' }),
+    h('span', { class: 'sub', text: t.merchant || SOURCE_LABEL[t.source] || '' })),
+  h('span', { class: 'tx-side' },
+    h('span', { class: 'amt' + (t.kind === 'REFUND' ? ' plus' : ''), text: won(Math.abs(t.amount)) }),
+    h('span', { class: 'sub', text: timeLabel(t.occurred_at, now) }))))));
+  if (!rows.length) list.append(h('li', { class: 'muted center pad', text: '기록이 없어요' }));
+  const qb = queueBadge();
+  return shell(qb, h('section', { class: 'list-card' }, list));
+}
+
+/** 아래에서 올라오는 카테고리 고르기 판. 고르면 그 기록을 바꾸고 같은 가게를 기억한다. */
+function categorySheet(t) {
+  let wrap;
+  const close = () => {
+    wrap.classList.add('closing');
+    wrap.classList.remove('open');
+    document.documentElement.classList.remove('sheet-open');
+    setTimeout(() => wrap.remove(), 250);
+  };
+  const pick = async (id) => {
+    close();
+    await enqueue('update', { id: t.id, category_id: id, remember_merchant: true });
+    toast(t.merchant ? `${t.merchant}: 앞으로 ${catName(id)}` : catName(id));
+  };
+  const chips = h('div', { class: 'cat-chips' }, ...activeCats().map((c) => h('button', {
+    type: 'button', class: 'cat-chip' + (c.id === t.cat ? ' on' : ''), onclick: () => pick(c.id),
+  }, c.name)));
+  const sheet = h('div', { class: 'sheet', role: 'dialog', 'aria-label': '카테고리' },
+    h('div', { class: 'grab', 'aria-hidden': 'true' }),
+    h('p', { class: 'cs-title', text: [t.merchant, won(Math.abs(t.amount))].filter(Boolean).join('  ') }),
+    chips);
+  wrap = h('div', { class: 'sheet-wrap' }, h('div', { class: 'sheet-bg', onclick: close }), sheet);
+  document.body.append(wrap);
+  document.documentElement.classList.add('sheet-open');
+  requestAnimationFrame(() => requestAnimationFrame(() => { if (!wrap.classList.contains('closing')) wrap.classList.add('open'); }));
+}
+
 /* ---------- S3 설정 ---------- */
 
 function renderSettings() {
@@ -592,6 +800,7 @@ function renderSettings() {
         h('button', { class: 'btn primary', onclick: () => { setConfig({ url: urlIn.value, token: tokIn.value }); check(); } }, '연결 점검')),
       result),
     quickBox(),
+    reportTokenBox(),
     h('section', { class: 'box' },
       h('h2', { class: 'sec', text: '단축어가 여는 주소' }),
       h('code', { class: 'code', text: `${host}#/r/<id>` })),
@@ -600,6 +809,35 @@ function renderSettings() {
       h('h2', { class: 'sec', text: '전송 대기' }),
       h('p', { text: (() => { const n = state.ops.length + (quickWaiting() ? 1 : 0); return n ? `${n}건 대기 중` : '대기 중인 작업 없음'; })() }),
       h('button', { class: 'btn', onclick: () => { flush(); toast('보내는 중이에요'); } }, '지금 보내기')));
+}
+
+/**
+ * 설정 > 보고 토큰: 일요일 보고 예약 작업이 쓰는 토큰을 만들어 복사한다 (보고만 할 수 있는 토큰).
+ * 값은 화면에 보이지 않는다. 예전 서버면 이 칸을 숨긴다.
+ */
+function reportTokenBox() {
+  if (!isConfigured() || !hasReport()) return null;
+  const msg = h('p', { class: 'hint', 'aria-live': 'polite' });
+  // iOS Safari는 요청을 기다린 뒤의 복사를 막는다. 그래서 누른 순간 ClipboardItem에 「곧 올 글자」를 넘긴다.
+  const copy = async () => {
+    msg.textContent = '만드는 중…';
+    const fetchToken = () => call('report_token', {}, 10000).then((r) => r.token);
+    try {
+      if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
+        const blob = fetchToken().then((t) => new Blob([t], { type: 'text/plain' }));
+        await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
+      } else {
+        await navigator.clipboard.writeText(await fetchToken());
+      }
+      msg.textContent = '복사했어요';
+    } catch (e) {
+      msg.textContent = `복사하지 못했어요 (${e.code || 'clipboard'})`;
+    }
+  };
+  return h('section', { class: 'box' },
+    h('h2', { class: 'sec', text: '보고 토큰' }),
+    h('div', { class: 'actions one' }, h('button', { class: 'btn', onclick: copy }, '복사')),
+    msg);
 }
 
 /** 설정 > 빠른 버튼: 줄을 누르면 고치기 판, ≡를 끌면 순서, + 추가. */
@@ -776,9 +1014,13 @@ function fontBox() {
 /* ---------- 라우터 ---------- */
 
 let renderSeq = 0;
+let lastRouteName = null;
 async function render() {
   const seq = ++renderSeq;
   const route = parseRoute(location.hash);
+  // 다른 화면에서 보고 화면으로 들어올 때마다 새로 받는다 (그사이 들어온 기록과 고친 카테고리 반영).
+  if (route.name === 'report' && lastRouteName !== 'report') state.report = null;
+  lastRouteName = route.name;
   state.redrawQuick = [];
   document.querySelectorAll('.saved').forEach((x) => x.remove());
   document.querySelectorAll('.sheet-wrap').forEach((x) => x.remove());
@@ -787,6 +1029,7 @@ async function render() {
   if (route.name === 'home') node = renderHome();
   else if (route.name === 'settings') node = renderSettings();
   else if (route.name === 'new') node = isConfigured() ? recordForm(null, route) : setupNeeded();
+  else if (route.name === 'report') node = await renderReport(route);
   else node = await renderRecord(route);
   if (node && seq === renderSeq) {
     app.replaceChildren(node);

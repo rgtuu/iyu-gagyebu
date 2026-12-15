@@ -36,8 +36,10 @@ function hasLongDigitsOutsideAmounts(text) {
 class MemoryRepo {
   constructor(core) {
     this.core = core;
-    this.rows = { transactions: [], categories: [], raw_signals: [], settings: [] };
-    for (const c of core.categorySeedRows_()) this.rows.categories.push(core.serializeRow_('categories', c));
+    this.rows = { transactions: [], categories: [], raw_signals: [], settings: [], reports: [] };
+    // 지금 쓰는 시트처럼 처음 설치 때의 카테고리 11개로 시작한다. 새 서버가 8개로 옮긴다 (ensureCategorySet_).
+    for (const c of core.legacyCategoryRows_()) this.rows.categories.push(core.serializeRow_('categories', c));
+    this.writes = 0;
   }
   col(table, field) { return this.core.SCHEMA_[table].indexOf(field); }
   find(table, field, value) {
@@ -49,7 +51,9 @@ class MemoryRepo {
   findTransactionByDedupeKey(key) { return this.find('transactions', 'dedupe_key', key); }
   findRawSignalByHash(hash) { return this.find('raw_signals', 'raw_hash', hash); }
   insertTransaction(tx) { this.rows.transactions.push(this.core.serializeRow_('transactions', tx)); }
+  updateTransactions(txs) { for (const t of txs) this.updateTransaction(t); }
   updateTransaction(tx) {
+    this.writes += 1;
     const i = this.col('transactions', 'id');
     const idx = this.rows.transactions.findIndex((r) => r[i] === tx.id);
     if (idx < 0) throw new Error('missing transaction');
@@ -58,6 +62,20 @@ class MemoryRepo {
   insertRawSignal(rs) { this.rows.raw_signals.push(this.core.serializeRow_('raw_signals', rs)); }
   allTransactions() { return this.rows.transactions.map((r) => this.core.deserializeRow_('transactions', r)); }
   listCategories() { return this.rows.categories.map((r) => this.core.deserializeRow_('categories', r)); }
+  insertCategory(c) { this.rows.categories.push(this.core.serializeRow_('categories', c)); }
+  updateCategory(c) {
+    const i = this.col('categories', 'id');
+    const idx = this.rows.categories.findIndex((r) => r[i] === c.id);
+    if (idx < 0) throw new Error('missing category');
+    this.rows.categories[idx] = this.core.serializeRow_('categories', c);
+  }
+  listReports() { return this.rows.reports.map((r) => this.core.deserializeRow_('reports', r)); }
+  putReport(obj) {
+    const i = this.col('reports', 'week');
+    const idx = this.rows.reports.findIndex((r) => r[i] === obj.week);
+    const row = this.core.serializeRow_('reports', obj);
+    if (idx < 0) this.rows.reports.push(row); else this.rows.reports[idx] = row;
+  }
   getSetting(key) { return this.find('settings', 'key', key); }
   putSetting(obj) {
     const i = this.col('settings', 'key');
@@ -82,10 +100,11 @@ function makeEnv(startIso = '2026-12-14T14:20:00+09:00') {
   const tokens = {
     write: crypto.randomBytes(32).toString('hex'),
     read: crypto.randomBytes(32).toString('hex'),
+    report: null,
   };
   const repo = new MemoryRepo(core);
   const kv = new MemoryKv();
-  const ctx = { repo, kv, tokens, now: () => clock.t };
+  const ctx = { repo, kv, tokens, now: () => clock.t, setReportToken: (v) => { tokens.report = v; } };
   return {
     core, clock, tokens, repo, kv, ctx,
     post: (body) => plain(core.handlePost_(JSON.stringify(body), ctx)),

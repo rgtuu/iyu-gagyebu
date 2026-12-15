@@ -1,6 +1,8 @@
 /**
  * 토큰 검사.
  * 쓰기 토큰: 모든 POST 동작. 읽기 토큰: POST의 list, categories와 GET.
+ * 보고 토큰(선택): 주간 보고 예약 작업용. report_data, report_categorize, report_save, report_get만.
+ *   기록을 지우거나 이유, 금액 같은 다른 칸을 고칠 수 없다. 없으면 이 역할만 없는 것이다.
  * GET은 주소에 토큰이 들어가므로 읽기 토큰만 받는다 (쓰기 토큰은 주소에 넣지 않는다).
  * 틀린 토큰이 1분에 10회를 넘으면 10분 동안 모든 요청을 거절한다.
  * 웹 앱은 요청한 쪽을 구별할 수 없어서 이 잠금은 전체에 걸린다.
@@ -12,7 +14,8 @@ var AUTH_LOCK_MS_ = 10 * 60 * 1000;
 var MIN_TOKEN_LEN_ = 32;
 
 /**
- * need: 'write' = 쓰기 토큰만, 'read' = 두 토큰 모두, 'read_only' = 읽기 토큰만.
+ * need: 'write' = 쓰기 토큰만, 'read' = 쓰기와 읽기 토큰, 'read_only' = 읽기 토큰만,
+ *       'report' = 쓰기와 보고 토큰, 'any' = 세 토큰 모두.
  * ctx.kv는 get(key), put(key, value, ttlSeconds), remove(key)를 가진 저장소다.
  */
 function authorize_(token, need, ctx) {
@@ -27,16 +30,27 @@ function authorize_(token, need, ctx) {
   var lockedUntil = Number(kv.get('auth_locked_until') || 0);
   if (lockedUntil > now) return fail_('locked');
 
+  var p = ctx.tokens.report;
+  var hasReport = typeof p === 'string' && p.length >= MIN_TOKEN_LEN_ && p !== w && p !== r;
+
   var t = typeof token === 'string' ? token : '';
   var isWrite = safeEqual_(t, w);
   var isRead = safeEqual_(t, r);
-  if (!isWrite && !isRead) {
+  var isReport = hasReport && safeEqual_(t, p);
+  if (!isWrite && !isRead && !isReport) {
     noteAuthFailure_(kv, now);
     return fail_('unauthorized');
   }
-  if (need === 'write' && !isWrite) return fail_('forbidden');
-  if (need === 'read_only' && !isRead) return fail_('forbidden');
-  return { ok: true, role: isWrite ? 'write' : 'read' };
+  var role = isWrite ? 'write' : isRead ? 'read' : 'report';
+  var allowed = {
+    write: { write: true },
+    read: { write: true, read: true },
+    read_only: { read: true },
+    report: { write: true, report: true },
+    any: { write: true, read: true, report: true }
+  }[need] || { write: true };
+  if (!allowed[role]) return fail_('forbidden');
+  return { ok: true, role: role };
 }
 
 function noteAuthFailure_(kv, now) {

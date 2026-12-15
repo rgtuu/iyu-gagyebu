@@ -5,8 +5,11 @@
  *   insertTransaction(tx), updateTransaction(tx), insertRawSignal(row),
  *   allTransactions(), listCategories(),
  *   getSetting(key) -> { key, value, updated_at } 또는 null (settings 탭이 없어도 null),
- *   putSetting(row) (settings 탭이 없으면 만든다)
- * ctx: { repo, tokens: { write, read }, kv, now(), lock(fn)? }
+ *   putSetting(row) (settings 탭이 없으면 만든다),
+ *   insertCategory(row), updateCategory(row),
+ *   listReports() (reports 탭이 없으면 빈 목록), putReport(row) (week가 같은 줄을 바꾸고, 탭이 없으면 만든다),
+ *   updateTransactions(txs)? (있으면 여러 건을 한 번에 쓴다)
+ * ctx: { repo, tokens: { write, read, report? }, kv, now(), lock(fn)?, setReportToken(value)? }
  * 응답은 언제나 JSON 객체다. 실패하면 { ok: false, error: 코드 }.
  * 사용자 글자(원문, 이유, 가맹점)는 데이터로만 다루고 해석하지 않는다.
  */
@@ -29,7 +32,13 @@ function actions_() {
     get: { need: 'read', run: actionGet_ },
     categories: { need: 'read', run: actionCategories_ },
     quick_get: { need: 'read', run: actionQuickGet_ },
-    quick_set: { need: 'write', run: actionQuickSet_ }
+    quick_set: { need: 'write', run: actionQuickSet_ },
+    // 주간 보고 (60_report.js)
+    report_data: { need: 'report', run: actionReportData_ },
+    report_categorize: { need: 'report', run: actionReportCategorize_ },
+    report_save: { need: 'report', run: actionReportSave_ },
+    report_get: { need: 'any', run: actionReportGet_ },
+    report_token: { need: 'write', run: actionReportToken_ }
   };
 }
 
@@ -66,7 +75,10 @@ function handleGet_(params, ctx) {
     params = params || {};
     var auth = authorize_(params.token, 'read_only', ctx);
     if (!auth.ok) return auth;
-    if (params.what === 'categories') return { ok: true, categories: sortedCategories_(ctx.repo) };
+    if (params.what === 'categories') {
+      ensureCategorySet_(ctx.repo);
+      return { ok: true, categories: sortedCategories_(ctx.repo) };
+    }
 
     var sinceMs = 0;
     var sinceId = params.since_id ? String(params.since_id) : '';
@@ -154,6 +166,7 @@ function actionIngest_(req, ctx) {
     updated_at: stamp
   };
   tx.status = parsed.parsed_ok ? statusFor_(tx) : 'PARSE_FAILED';
+  applyMerchantMemory_(repo, tx);
   repo.insertTransaction(tx);
   repo.insertRawSignal({
     id: ulid_(now),
@@ -191,12 +204,13 @@ function ingestReply_(tx, extra) {
 /**
  * 이유가 있으면 DONE.
  * 충전(TOPUP)과 입금(DEPOSIT)은 소비가 아니라서 이유를 묻지 않으므로 DONE (입금은 사용자 결정 2026-12-14).
+ * 내 계좌 이동(TRANSFER)도 소비가 아니라서 DONE (사용자 결정 2026-12-15).
  * 쿠팡 주문은 메모에 상품명이 있어 이유를 묻지 않으므로 DONE (사용자 결정 2026-12-14).
  * 나머지는 PENDING_REASON.
  */
 function statusFor_(tx) {
   if (tx.reason && String(tx.reason).trim() !== '') return 'DONE';
-  if (tx.kind === 'TOPUP' || tx.kind === 'DEPOSIT') return 'DONE';
+  if (tx.kind === 'TOPUP' || tx.kind === 'DEPOSIT' || tx.kind === 'TRANSFER') return 'DONE';
   if (tx.source === 'COUPANG') return 'DONE';
   return 'PENDING_REASON';
 }
@@ -212,11 +226,13 @@ function checkEditableFields_(req, ctx) {
   if (req.merchant !== undefined && (typeof req.merchant !== 'string' || req.merchant.length > MERCHANT_MAX_)) return 'bad_merchant';
   if (req.reason !== undefined && (typeof req.reason !== 'string' || req.reason.length > REASON_MAX_)) return 'bad_reason';
   if (req.memo !== undefined && (typeof req.memo !== 'string' || req.memo.length > MEMO_MAX_)) return 'bad_memo';
-  if (req.category_id !== undefined && req.category_id !== '') {
+  // 「정산」은 입금 기록에만 쓰는 표시다 (사용자가 누른 정산). 종류는 actionCreate_와 actionUpdate_가 본다.
+  if (req.category_id !== undefined && req.category_id !== '' && req.category_id !== SETTLE_) {
     if (typeof req.category_id !== 'string') return 'bad_category';
-    var exists = ctx.repo.listCategories().some(function (c) { return c.id === req.category_id; });
+    var exists = ensureCategorySet_(ctx.repo).some(function (c) { return c.id === req.category_id; });
     if (!exists) return 'bad_category';
   }
+  if (req.remember_merchant !== undefined && typeof req.remember_merchant !== 'boolean') return 'bad_request';
   if (req.occurred_at !== undefined && isNaN(parseIsoMs_(req.occurred_at))) return 'bad_occurred_at';
   if (req.kind !== undefined && KINDS_.indexOf(req.kind) < 0) return 'bad_kind';
   if (req.amount !== undefined && !isValidAmount_(req.amount)) return 'bad_amount';
@@ -240,6 +256,7 @@ function actionCreate_(req, ctx) {
   if (err) return fail_(err);
 
   var kind = req.kind || 'PAYMENT';
+  if (req.category_id === SETTLE_ && kind !== 'DEPOSIT') return fail_('bad_category');
   var amount = signedAmount_(kind, req.amount);
   if (amount === null) return fail_('bad_amount');
   var occurredMs = req.occurred_at !== undefined ? parseIsoMs_(req.occurred_at) : now;
@@ -283,7 +300,16 @@ function actionUpdate_(req, ctx) {
   var err = checkEditableFields_(req, ctx);
   if (err) return fail_(err);
 
+  var oldKind = tx.kind;
   if (req.kind !== undefined) tx.kind = req.kind;
+  var nextCat = req.category_id !== undefined ? req.category_id : tx.category_id;
+  if (nextCat === SETTLE_ && tx.kind !== 'DEPOSIT') {
+    if (req.category_id === SETTLE_) return fail_('bad_category');
+    tx.category_id = ''; // 입금이 아니게 되면 정산 표시를 지운다
+  }
+  // 내 계좌 이동: 되돌릴 때 쓰려고 이전 종류를 적어 두고, 되돌리면 지운다.
+  if (tx.kind === 'TRANSFER' && oldKind !== 'TRANSFER' && !tx.related_id) tx.related_id = 'kind:' + oldKind;
+  if (tx.kind !== 'TRANSFER' && oldKind === 'TRANSFER' && /^kind:/.test(tx.related_id || '')) tx.related_id = '';
   var amountGiven = req.amount !== undefined;
   var amount = amountGiven ? req.amount : tx.amount;
   if (!amountGiven && req.kind !== undefined) amount = Math.abs(amount);
@@ -298,6 +324,10 @@ function actionUpdate_(req, ctx) {
   if (!(tx.status === 'PARSE_FAILED' && !amountGiven)) tx.status = statusFor_(tx);
   tx.updated_at = kstIso_(ctx.now(), true);
   repo.updateTransaction(tx);
+  // 보고 화면에서 카테고리를 고치면 그 가게를 기억한다 (앞으로 오는 기록에 같은 카테고리).
+  if (req.remember_merchant === true && req.category_id !== undefined && (tx.kind === 'PAYMENT' || tx.kind === 'REFUND')) {
+    rememberMerchant_(repo, tx.merchant, tx.category_id, ctx.now());
+  }
   return { ok: true, transaction: tx };
 }
 
@@ -331,8 +361,10 @@ function actionList_(req, ctx) {
     recent: all.slice(0, LIST_RECENT_),
     pending: all.filter(function (t) { return t.status === 'PENDING_REASON'; }).slice(0, LIST_CAP_),
     failed: all.filter(function (t) { return t.status === 'PARSE_FAILED'; }).slice(0, LIST_CAP_),
-    summary: spendSummary_(all, ctx.now()),
-    hints: inputHints_(all)
+    summary: spendSummary_(all, ctx.now(), claudeSettledIds_(safeReports_(ctx.repo))),
+    hints: inputHints_(all),
+    // 새 앱이 이 서버가 주간 보고, 정산, 내 계좌 이동을 아는지 알아보는 표시. 예전 서버는 이 키가 없다.
+    features: ['report', 'settle', 'transfer']
   };
   // 빠른 버튼 목록을 같이 보낸다 (앱을 열 때 요청을 더 하지 않으려고). 못 읽으면 키를 빼서 앱이 가진 사본을 쓰게 한다.
   try { res.quick = readQuick_(ctx.repo); } catch (e) { console.error('quick read: ' + e); }
@@ -346,12 +378,17 @@ function actionGet_(req, ctx) {
   return { ok: true, transaction: tx };
 }
 
-/** 소비로 세는 것: PAYMENT와 REFUND(음수로 상계). TOPUP과 DEPOSIT은 뺀다. */
+/** 소비로 세는 것: PAYMENT와 REFUND(음수로 상계). TOPUP, DEPOSIT, TRANSFER는 뺀다. */
 function isSpend_(t) {
   return !t.deleted && (t.kind === 'PAYMENT' || t.kind === 'REFUND');
 }
 
-function spendSummary_(txs, nowMs) {
+/**
+ * 오늘, 이번 주, 이번 달 합계 = 소비 - 정산 (0 아래로는 내려가지 않음).
+ * 오늘과 이번 주는 사용자가 누른 정산만 빼고, 이번 달은 Claude가 보고에서 찾은 정산(claudeIds)도 뺀다.
+ */
+function spendSummary_(txs, nowMs, claudeIds) {
+  claudeIds = claudeIds || {};
   var p = kstParts_(nowMs);
   var dayStart = Date.UTC(p.y, p.mo - 1, p.d) - KST_OFFSET_MS_;
   var dow = new Date(dayStart + KST_OFFSET_MS_).getUTCDay(); // 0 = 일요일
@@ -360,20 +397,31 @@ function spendSummary_(txs, nowMs) {
   var dayEnd = dayStart + DAY_MS_;
   var sum = { today: 0, week: 0, month: 0 };
   txs.forEach(function (t) {
-    if (!isSpend_(t)) return;
     var at = Date.parse(t.occurred_at);
-    if (isNaN(at) || at >= dayEnd) return;
+    if (t.deleted || isNaN(at) || at >= dayEnd) return;
     var amount = Number(t.amount) || 0;
-    if (at >= dayStart) sum.today += amount;
-    if (at >= weekStart) sum.week += amount;
-    if (at >= monthStart) sum.month += amount;
+    if (isSpend_(t)) {
+      if (at >= dayStart) sum.today += amount;
+      if (at >= weekStart) sum.week += amount;
+      if (at >= monthStart) sum.month += amount;
+    } else if (isUserSettled_(t)) {
+      if (at >= dayStart) sum.today -= amount;
+      if (at >= weekStart) sum.week -= amount;
+      if (at >= monthStart) sum.month -= amount;
+    } else if (t.kind === 'DEPOSIT' && claudeIds[t.id]) {
+      if (at >= monthStart) sum.month -= amount;
+    }
   });
+  // 정산이 그날 쓴 돈보다 크면 음수가 되므로 0에서 멈춘다.
+  sum.today = Math.max(0, sum.today);
+  sum.week = Math.max(0, sum.week);
+  sum.month = Math.max(0, sum.month);
   return sum;
 }
 
 /** 이유가 적힌 최근 200건에서 자주 쓴 이유 5개와 가맹점별 최근 카테고리, 가장 많이 쓴 카테고리를 뽑는다. */
 function inputHints_(txs) {
-  var done = txs.filter(function (t) { return !t.deleted && t.reason; })
+  var done = txs.filter(function (t) { return !t.deleted && t.reason && t.kind !== 'DEPOSIT' && t.kind !== 'TRANSFER'; })
     .sort(function (a, b) { return Date.parse(b.updated_at) - Date.parse(a.updated_at); })
     .slice(0, 200);
   var reasonCount = {};
@@ -402,6 +450,7 @@ function sortedCategories_(repo) {
 }
 
 function actionCategories_(req, ctx) {
+  ensureCategorySet_(ctx.repo);
   return { ok: true, categories: sortedCategories_(ctx.repo) };
 }
 

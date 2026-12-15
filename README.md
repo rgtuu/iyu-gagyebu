@@ -39,7 +39,7 @@ npm test
 3. **코드 넣기.** 둘 중 하나를 고른다.
    - **붙여넣기:** `apps-script` 폴더의 `.js` 파일마다 편집기에서 같은 이름의 스크립트 파일을 만들고 내용을 붙여 넣는다. 기본으로 있던 `Code.gs`는 지운다. 프로젝트 설정(톱니바퀴)에서 「편집기에서 appsscript.json 매니페스트 파일 표시」를 켜고 `appsscript.json` 내용도 덮어쓴다.
    - **clasp:** `npm install -g @google/clasp` 후 `clasp login`을 한다. 프로젝트 설정에서 스크립트 ID를 복사해 `.clasp.json.example`을 `.clasp.json`으로 복사하고 ID를 넣는다. 그다음 이 폴더에서 `clasp push`를 실행한다. `.clasp.json`은 git에 올리지 않는다.
-4. **시트 준비.** 편집기 위쪽 함수 목록에서 `setupSheets`를 골라 실행한다. 처음 실행할 때 권한 승인 창이 뜬다. 탭 네 개(transactions, categories, raw_signals, settings)와 머리글, 카테고리 11개가 생긴다. settings 탭은 빠른 버튼 목록을 처음 저장할 때 서버가 스스로 만들기도 한다.
+4. **시트 준비.** 편집기 위쪽 함수 목록에서 `setupSheets`를 골라 실행한다. 처음 실행할 때 권한 승인 창이 뜬다. 탭 네 개(transactions, categories, raw_signals, settings)와 머리글이 생긴다. 카테고리는 처음 요청 때 서버가 8개(식비, 카페, 담배, 편의점, 쇼핑, 생활, 구독, 기타)를 넣고, 예전 11개가 있으면 지우지 않고 숨긴다. settings 탭과 reports 탭은 처음 저장할 때 서버가 스스로 만든다.
 5. **토큰 만들기.** `initTokens`를 실행한다. 프로젝트 설정 > 스크립트 속성에 `WRITE_TOKEN`과 `READ_TOKEN`이 생긴다. 값은 그 화면에서만 확인하고 코드나 채팅에 붙여 넣지 않는다.
 6. **청소 트리거.** `installDailyPurgeTrigger`를 실행한다. 매일 새벽 4시에 7일 지난 원문 사본을 지운다.
 7. **웹 앱 배포.** 배포 > 새 배포 > 유형 「웹 앱」을 고른다. 실행 주체는 「나」, 액세스 권한은 「모든 사용자」로 둔다. 배포하면 나오는 웹 앱 URL을 단축어에 넣는다.
@@ -57,20 +57,25 @@ npm test
 |---|---|---|---|
 | ingest | 쓰기 | `source_hint`(hana_bank 또는 coupang_email, 생략하면 자동 판별), `raw_text`, `received_at`(ISO 8601, 시간대 필수), 쿠팡은 `from`과 `subject`도 가능 | 원문을 파싱해 기록을 만든다. 응답 `{id, amount, parsed_ok, status, amount_check?, skip?, topup_candidate?, memo?, duplicate?, ignored?}` |
 | create | 쓰기 | `amount`(정수), `kind`, `merchant`, `reason`, `memo`, `category_id`, `occurred_at`, `client_id`(오프라인 재전송 중복 방지) | 직접 입력 |
-| update | 쓰기 | `id`와 고칠 칸(`reason`, `memo`, `category_id`, `amount`, `merchant`, `occurred_at`, `kind`) | 금액을 고쳐도 `amount_parsed`는 그대로. 이유가 있으면 DONE |
+| update | 쓰기 | `id`와 고칠 칸(`reason`, `memo`, `category_id`, `amount`, `merchant`, `occurred_at`, `kind`), `remember_merchant`(true면 이 가게의 다음 기록도 같은 카테고리) | 금액을 고쳐도 `amount_parsed`는 그대로. 이유가 있으면 DONE. 입금에 `category_id: "정산"`이면 사용자 정산. `kind: "TRANSFER"`는 내 계좌 이동이라 합계에서 빠지고, 원래 종류로 되돌릴 수 있다 |
 | delete | 쓰기 | `id` | 소프트 삭제 (`deleted=true`) |
-| list | 쓰기 또는 읽기 | | `{recent: 최근 30건, pending: 이유 미입력, failed: 파싱 실패, summary: {today, week, month}, hints: {reasons, category_by_merchant, top_category}, quick: 빠른 버튼 목록 또는 null}`. hints는 지금 화면에서 쓰지 않는다. 합계는 한국 시각 기준이고 주는 월요일에 시작하며 충전과 입금은 빼고 환불은 음수로 상계한다 |
+| list | 쓰기 또는 읽기 | | `{recent: 최근 30건, pending: 이유 미입력, failed: 파싱 실패, summary: {today, week, month}, hints: {reasons, category_by_merchant, top_category}, quick: 빠른 버튼 목록 또는 null}`. hints는 지금 화면에서 쓰지 않는다. 합계는 한국 시각 기준이고 주는 월요일에 시작하며 충전, 입금, 내 계좌 이동은 빼고 환불은 음수로 상계한다. 사용자가 누른 정산은 세 합계 모두에서, Claude가 보고에서 찾은 정산은 이번 달에서만 뺀다 (0 아래로는 내려가지 않음). `features: ["report", "settle", "transfer"]`로 새 서버임을 알린다 |
 | get | 쓰기 또는 읽기 | `id` | 기록 한 건 (지운 기록도 `deleted: true`로) |
 | categories | 쓰기 또는 읽기 | | 카테고리 목록 |
 | quick_get | 쓰기 또는 읽기 | | 빠른 버튼 목록 `{quick: [{mode, icon, reason}] 또는 null}` (settings 탭 key=quick) |
 | quick_set | 쓰기 | `quick`(목록, 12개까지, 이유 20자까지, 이유 중복 없음), `if_empty`(true면 저장된 목록이 없을 때만) | 목록을 통째로 바꾼다. 응답 `{quick: 서버에 있는 목록, applied}` |
+| report_data | 보고 | `week`(월요일 YYYY-MM-DD, 생략하면 이번 주) | `{week, week_end, now, categories, merchant_categories, totals, previous, previous_report, transactions}`. transactions는 그 주와 앞 7일 기록이고 각각 `in_week`, `user_settled`가 붙는다 |
+| report_categorize | 보고 | `items: [{id, category_id}]` (1~300개) | 카테고리가 빈 결제와 환불에만 한 번에 쓴다. 기억한 가게는 그 카테고리가 이긴다. 응답 `{applied, results: [{id, result: set, already_set, not_found, not_spending, bad_category, duplicate}]}` |
+| report_save | 보고 | `week`, `text`(4000자까지), `check_items`(30개, 각 300자까지), `settlements: [{deposit_id, category_id?}]`(그 주 입금만) | 숫자는 서버가 다시 계산해 reports 탭에 주마다 한 줄로 쓴다. 같은 주는 덮어쓰고 지난주 숫자도 다시 계산한다. 응답 `{report, previous_refreshed}` |
+| report_get | 쓰기, 읽기, 보고 | `weeks`(1~12, 기본 5), `week` | `{categories, weeks: [{week, week_end, total, spend, settled, income, has_report}], detail: {고른 주의 합계, by_category, report, transactions}}` |
+| report_token | 쓰기 | `rotate`(true면 새로 만듦) | 보고 토큰 값을 돌려준다. 없으면 만든다. 응답 `{token, created}` |
 
 **GET**: 읽기 토큰만 받는다. 쓰기 토큰을 주소에 넣으면 거절한다.
 
 - `?token=읽기토큰&since=ISO시각&since_id=ID`: `updated_at`이 바뀐 기록을 최대 200건 돌려준다. 지운 기록도 `deleted: true`로 온다. 응답의 `next_since`와 `next_since_id`를 다음 요청에 넘기면 빠짐없이 이어진다.
 - `?token=읽기토큰&what=categories`: 카테고리 목록.
 
-**오류 코드:** `unauthorized`(토큰 없음이나 틀림), `forbidden`(권한 없는 토큰), `locked`(틀린 토큰 1분 10회 초과로 10분 잠김), `not_configured`(스크립트 속성에 토큰 없음), `busy`(잠금 대기 10초 초과), `bad_json`, `bad_request`, `unknown_action`, `bad_raw_text`, `bad_received_at`, `unknown_source_hint`, `bad_amount`, `bad_kind`, `bad_reason`, `bad_memo`, `bad_merchant`, `bad_category`, `bad_occurred_at`, `bad_client_id`, `bad_since`, `bad_quick`, `not_found`, `internal`.
+**오류 코드:** `unauthorized`(토큰 없음이나 틀림), `forbidden`(권한 없는 토큰), `locked`(틀린 토큰 1분 10회 초과로 10분 잠김), `not_configured`(스크립트 속성에 토큰 없음), `busy`(잠금 대기 10초 초과), `bad_json`, `bad_request`, `unknown_action`, `bad_raw_text`, `bad_received_at`, `unknown_source_hint`, `bad_amount`, `bad_kind`, `bad_reason`, `bad_memo`, `bad_merchant`, `bad_category`, `bad_occurred_at`, `bad_client_id`, `bad_since`, `bad_quick`, `bad_week`, `bad_weeks`, `bad_items`, `bad_text`, `bad_check_items`, `bad_settlements`, `not_found`, `internal`.
 
 ### 동작 확인 (PowerShell)
 
@@ -139,6 +144,8 @@ curl.exe -L -H "Content-Type: text/plain" --data "{\"token\":\"쓰기토큰\",\"
 1. 프로젝트 설정 > 스크립트 속성에서 `WRITE_TOKEN`이나 `READ_TOKEN`을 지운다.
 2. `initTokens`를 다시 실행해 새 값을 만든다 (32바이트 무작위, 16진수 64자).
 3. 단축어와 앱에 새 토큰을 넣는다. 재배포는 필요 없다.
+
+**보고 토큰** (`REPORT_TOKEN`)은 주간 보고를 쓰는 Claude 예약 작업 전용이다. 기록을 읽고, 빈 카테고리를 채우고, reports 탭에 쓰는 것만 할 수 있고 지우기와 다른 고치기는 못 한다. 앱 설정 > 보고 토큰 > 「복사」를 누르면 서버가 없을 때 만들고 값을 클립보드에 넣는다 (화면에는 보이지 않음). 편집기에서 `initReportToken`을 실행해도 된다. 바꾸려면 `report_token`에 `rotate: true`를 보내거나 스크립트 속성에서 지우고 다시 만든다.
 
 ## 알려진 한계
 

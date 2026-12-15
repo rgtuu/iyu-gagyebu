@@ -5,7 +5,8 @@
  * 편집기에서 직접 실행하는 함수 (README 배포 절차 참고):
  *   setupAll()                  아래 세 가지를 한 번에 한다. 따로 만든 스크립트면 시트도 새로 만든다
  *   setupSheets()               탭 네 개와 머리글, 카테고리 초기값을 만든다 (settings 탭은 서버가 처음 쓸 때도 만든다)
- *   initTokens()                쓰기 토큰과 읽기 토큰을 스크립트 속성에 만든다 (없을 때만)
+ *   initTokens()                쓰기 토큰, 읽기 토큰, 보고 토큰을 스크립트 속성에 만든다 (없을 때만)
+ *   initReportToken()           보고 토큰만 만든다 (없을 때만). 앱 설정의 「보고 토큰 복사」도 같은 일을 한다
  *   installDailyPurgeTrigger()  7일 지난 raw_signals를 매일 지우는 트리거를 건다
  *   installCoupangMailTrigger() 쿠팡 주문 메일을 10분마다 지메일에서 읽는 트리거를 건다
  *   pollCoupangMail()           위 트리거가 부른다. 손으로 실행해도 된다
@@ -116,15 +117,18 @@ SheetRepo_.prototype.listCategories = function () {
   return this.readAll_('categories');
 };
 
-/** settings 탭. 없으면 create=true일 때만 머리글과 함께 만든다 (setupSheets를 다시 돌리지 않아도 되게). */
-SheetRepo_.prototype.settingsSheet_ = function (create) {
-  var sh = this.ss.getSheetByName('settings');
+/** 나중에 생긴 탭(settings, reports). 없으면 create=true일 때만 머리글과 함께 만든다 (setupSheets를 다시 돌리지 않아도 되게). */
+SheetRepo_.prototype.lazySheet_ = function (name, create) {
+  var sh = this.ss.getSheetByName(name);
   if (sh || !create) return sh;
-  var cols = SCHEMA_.settings;
-  sh = this.ss.insertSheet('settings');
+  var cols = SCHEMA_[name];
+  sh = this.ss.insertSheet(name);
   sh.getRange(1, 1, 1, cols.length).setNumberFormat('@').setValues([cols]);
   sh.setFrozenRows(1);
   return sh;
+};
+SheetRepo_.prototype.settingsSheet_ = function (create) {
+  return this.lazySheet_('settings', create);
 };
 SheetRepo_.prototype.getSetting = function (key) {
   if (!this.settingsSheet_(false)) return null;
@@ -135,6 +139,43 @@ SheetRepo_.prototype.putSetting = function (obj) {
   var sh = this.settingsSheet_(true);
   var row = this.findRow_('settings', 'key', obj.key);
   this.writeRow_('settings', row || sh.getLastRow() + 1, obj);
+};
+
+SheetRepo_.prototype.insertCategory = function (c) {
+  this.writeRow_('categories', this.sheet_('categories').getLastRow() + 1, c);
+};
+SheetRepo_.prototype.updateCategory = function (c) {
+  var row = this.findRow_('categories', 'id', c.id);
+  if (!row) throw new Error('missing category');
+  this.writeRow_('categories', row, c);
+};
+
+/** reports 탭. 없으면 빈 목록. */
+SheetRepo_.prototype.listReports = function () {
+  if (!this.lazySheet_('reports', false)) return [];
+  return this.readAll_('reports');
+};
+SheetRepo_.prototype.putReport = function (obj) {
+  var sh = this.lazySheet_('reports', true);
+  var row = this.findRow_('reports', 'week', obj.week);
+  this.writeRow_('reports', row || sh.getLastRow() + 1, obj);
+};
+
+/** 여러 건 쓰기: id 열을 한 번만 읽어 행을 찾는다 (카테고리 한꺼번에 쓰기용). */
+SheetRepo_.prototype.updateTransactions = function (txs) {
+  if (!txs.length) return;
+  var sh = this.sheet_('transactions');
+  var last = sh.getLastRow();
+  var col = SCHEMA_.transactions.indexOf('id') + 1;
+  var ids = last < 2 ? [] : sh.getRange(2, col, last - 1, 1).getValues();
+  var rowById = {};
+  for (var i = 0; i < ids.length; i++) rowById[String(ids[i][0])] = i + 2;
+  var self = this;
+  txs.forEach(function (tx) {
+    var row = rowById[tx.id];
+    if (!row) throw new Error('missing transaction');
+    self.writeRow_('transactions', row, tx);
+  });
 };
 
 // ---- 웹 앱 입구 ----
@@ -162,10 +203,11 @@ function buildCtx_() {
   var props = PropertiesService.getScriptProperties();
   return {
     repo: new SheetRepo_(getSpreadsheet_()),
-    tokens: { write: props.getProperty('WRITE_TOKEN'), read: props.getProperty('READ_TOKEN') },
+    tokens: { write: props.getProperty('WRITE_TOKEN'), read: props.getProperty('READ_TOKEN'), report: props.getProperty('REPORT_TOKEN') },
     kv: cacheKv_(),
     now: function () { return Date.now(); },
-    lock: scriptLock_
+    lock: scriptLock_,
+    setReportToken: function (v) { props.setProperty('REPORT_TOKEN', v); }
   };
 }
 
@@ -257,11 +299,19 @@ function setupSheetsIn_(ss) {
 /** 32바이트 무작위 토큰을 만든다. 이미 있으면 바꾸지 않는다. 값은 프로젝트 설정의 스크립트 속성에서 본다. */
 function initTokens() {
   var props = PropertiesService.getScriptProperties();
-  ['WRITE_TOKEN', 'READ_TOKEN'].forEach(function (key) {
+  ['WRITE_TOKEN', 'READ_TOKEN', 'REPORT_TOKEN'].forEach(function (key) {
     if (!props.getProperty(key)) {
       props.setProperty(key, randomBytes_(32).map(function (b) { return (b < 16 ? '0' : '') + b.toString(16); }).join(''));
     }
   });
+}
+
+/** 보고 토큰만 만든다 (없을 때만). 값은 프로젝트 설정의 스크립트 속성 REPORT_TOKEN에서 본다. */
+function initReportToken() {
+  var props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('REPORT_TOKEN')) {
+    props.setProperty('REPORT_TOKEN', randomBytes_(32).map(function (b) { return (b < 16 ? '0' : '') + b.toString(16); }).join(''));
+  }
 }
 
 function installDailyPurgeTrigger() {

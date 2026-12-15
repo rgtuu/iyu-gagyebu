@@ -30,6 +30,7 @@
   --warn-soft: #ffeeee;
   --wait: #a87c00;
   --wait-soft: #fff6d6;
+  --sky: #1ea7e4;
   --radius: 24px;
   color-scheme: light;
 }
@@ -38,7 +39,7 @@
     --bg: #101013; --card: #1d1d22; --soft: #26262c; --chip: #2c2c35;
     --ink: #f2f3f5; --ink-2: #d6d9de; --ink-3: #b3b8c0; --muted: #8b919a; --faint: #5d626b; --line: #2c2c35;
     --accent: #3182f6; --accent-press: #4c94f7; --accent-soft: #1b2a40; --accent-ink: #79b2ff;
-    --warn: #ff6b73; --warn-soft: #3a1d20; --wait: #e8c35a; --wait-soft: #332a12;
+    --warn: #ff6b73; --warn-soft: #3a1d20; --wait: #e8c35a; --wait-soft: #332a12; --sky: #4cc3f2;
     color-scheme: dark;
   }
 }
@@ -331,3 +332,51 @@ html.sheet-open, html.sheet-open body { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .sheet, .sheet-bg, .qr { transition: none; } }
 
 .qbox .qhint { margin: 10px 0 0; font-size: 13px; color: var(--muted, #8b95a1); }
+
+/* ---------- 입금, 정산, 내 계좌 이동 (사용자 결정 2026-12-15) ---------- */
+.amt.dep { color: var(--sky); }
+.amt.moved { color: var(--faint); }
+.btn.settle { background: var(--chip); color: var(--ink-2); min-height: 52px; border-radius: 16px; font-weight: 600; }
+.btn.settle.on { background: var(--accent-soft); color: var(--accent-ink); }
+
+/* ---------- 홈 위 보고 버튼, 합계 칸 누르기 ---------- */
+.tb-icons { display: flex; align-items: center; gap: 2px; }
+.chart-ic { width: 26px; height: 26px; fill: var(--accent); }
+button.sum { border: 0; background: none; padding: 0; text-align: left; cursor: pointer; }
+button.sum:active { opacity: .6; }
+
+/* ---------- 주간 보고 (#/report) ---------- */
+.rp-weeks .sec, .rp-text .sec { margin: 0 0 14px; }
+.wbars { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; align-items: end; }
+.wbar { border: 0; background: none; padding: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; min-height: 44px; }
+.wbar-v { font-family: var(--font-num); font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wbar-track { width: 100%; max-width: 40px; height: 120px; display: flex; align-items: flex-end; }
+.wbar-fill { width: 100%; border-radius: 8px 8px 4px 4px; background: var(--line); min-height: 4px; transition: height 300ms ease-out; }
+.wbar-l { font-size: 13px; color: var(--muted); }
+.wbar.sel .wbar-fill { background: var(--accent); }
+.wbar.sel .wbar-v, .wbar.sel .wbar-l { color: var(--ink); font-weight: 600; }
+.wbar:active { opacity: .6; }
+.rp-range { margin: 0; font-size: 14px; color: var(--muted); }
+.rp-total { margin: 2px 0 0; font-family: var(--font-num); font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.rp-extra { margin: 4px 0 0; font-size: 14px; color: var(--sky); white-space: pre; }
+.cbars { list-style: none; margin: 18px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.cbar { width: 100%; border: 0; background: none; padding: 8px 0; display: flex; flex-direction: column; gap: 6px; text-align: left; min-height: 44px; }
+.cbar:active { opacity: .6; }
+.cbar-head { display: flex; justify-content: space-between; gap: 12px; font-size: 15px; }
+.cbar-name { font-weight: 600; color: var(--ink-2); }
+.cbar-amt { font-family: var(--font-num); font-variant-numeric: tabular-nums; color: var(--ink-3); }
+.cbar-track { height: 12px; border-radius: 6px; background: var(--chip); overflow: hidden; }
+.cbar-fill { display: block; height: 100%; border-radius: 6px; background: #b8d6fb; transition: width 300ms ease-out; }
+.cbar.top .cbar-fill { background: var(--accent); }
+.cbar.top .cbar-name, .cbar.top .cbar-amt { color: var(--ink); font-weight: 700; }
+.cbar.none .cbar-fill { background: var(--faint); }
+@media (prefers-color-scheme: dark) { .cbar-fill { background: #2f4f78; } }
+.rp-body { margin: 0; white-space: pre-wrap; line-height: 1.6; color: var(--ink-2); }
+.rp-sub { margin: 18px 0 6px; font-size: 15px; font-weight: 700; }
+.rp-checks { margin: 0; padding-left: 20px; color: var(--ink-2); line-height: 1.6; }
+.cs-title { margin: 0 0 14px; font-weight: 600; text-align: center; }
+.cat-chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding-bottom: 8px; }
+.cat-chip { border: 0; min-height: 48px; border-radius: 14px; background: var(--chip); font-size: 15px; font-weight: 600; color: var(--ink-2); }
+.cat-chip.on { background: var(--accent-soft); color: var(--accent-ink); }
+.cat-chip:active { transform: scale(.97); }
+@media (prefers-reduced-motion: reduce) { .wbar-fill, .cbar-fill { transition: none; } }
