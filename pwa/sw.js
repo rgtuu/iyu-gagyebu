@@ -3,7 +3,7 @@
 // 푸시: 서버는 내용 없는 푸시를 보낸다. 깨어나면 기본 문구로 바로 띄우고, push_note로 문구와 열 주소를 받아 채운다.
 // 파일을 고치면 VERSION을 올린다.
 
-const VERSION = 'v22';
+const VERSION = 'v23';
 const CACHE = 'iyu-gagyebu-' + VERSION;
 const FILES = [
   './', './index.html', './app.css', './manifest.webmanifest',
@@ -89,6 +89,7 @@ function safeUrl(u) {
 // 대부분은 결제 알림이라 기본 문구 그대로 맞고, 누르면 열 주소는 받아 오는 대로 저장해 둔다.
 // 받아 온 문구가 다르면 (밤 10시, 밤사이, 주간 보고, 시험) 같은 알림을 닫고 새 문구로 다시 띄운다.
 const NOTE_KEY = (id) => './__gb_note__/' + id;
+const OPEN_KEY = './__gb_open__';
 
 async function putNoteUrl(id, url) {
   const c = await caches.open(CONFIG_CACHE);
@@ -147,8 +148,14 @@ async function clickUrl(data) {
 
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  e.waitUntil(clickUrl(e.notification.data).then((u) => {
+  e.waitUntil(clickUrl(e.notification.data).then(async (u) => {
     const url = new URL(u, self.registration.scope).href;
+    // iPhone은 openWindow가 주소를 무시하고 첫 화면을 열거나, 잠든 창에 보낸 메시지를 잃기도 한다.
+    // 그래서 열 주소를 남겨 두고, 앱이 켜지거나 앞으로 나올 때 직접 읽어 간다.
+    try {
+      const c = await caches.open(CONFIG_CACHE);
+      await c.put(OPEN_KEY, new Response(JSON.stringify({ url: u, at: Date.now() })));
+    } catch (err) { /* 저장 못 해도 아래 방법으로 연다 */ }
     return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
       const win = list.find((c) => 'focus' in c);
       if (win) {

@@ -360,7 +360,7 @@ test('보고 화면 파일이 서비스 워커 버전과 함께 올라감', () =
   const fs = require('node:fs');
   const root = path.join(__dirname, '..', 'pwa');
   const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-  assert.match(sw, /const VERSION = 'v22';/);
+  assert.match(sw, /const VERSION = 'v23';/);
   const app = fs.readFileSync(path.join(root, 'js', 'app.js'), 'utf8');
   assert.ok(app.includes("call('report_get'"));
   assert.ok(!/innerHTML/.test(app), '서버 글자는 textContent로만');
@@ -386,4 +386,25 @@ test('푸시: 서비스 워커가 알림을 띄우고 앱 주소만 연다, 공�
   const { b64urlToBytes } = await load('push.js');
   const bytes = require('node:crypto').randomBytes(65);
   assert.deepEqual(Buffer.from(b64urlToBytes(bytes.toString('base64url'))), bytes);
+});
+
+test('알림을 눌러 남긴 주소: 1분 안의 안전한 주소만, 읽으면 지움', async () => {
+  const store = new Map();
+  const cache = {
+    async match(k) { if (!store.has(k)) return undefined; const v = store.get(k); return { json: async () => JSON.parse(v) }; },
+    async delete(k) { return store.delete(k); },
+  };
+  globalThis.window = globalThis.window || globalThis;
+  globalThis.caches = { open: async () => cache };
+  const { takePendingOpen } = await load('push.js');
+  const now = Date.now();
+  assert.equal(await takePendingOpen(now), null);
+  store.set('./__gb_open__', JSON.stringify({ url: '#/r/AB12?push=1', at: now - 3000 }));
+  assert.equal(await takePendingOpen(now), '#/r/AB12?push=1');
+  assert.equal(await takePendingOpen(now), null, '한 번 읽으면 지워진다');
+  store.set('./__gb_open__', JSON.stringify({ url: '#/r/AB12?push=1', at: now - 120000 }));
+  assert.equal(await takePendingOpen(now), null, '오래된 것은 무시');
+  store.set('./__gb_open__', JSON.stringify({ url: 'https://evil.test/', at: now }));
+  assert.equal(await takePendingOpen(now), null, '앱 밖 주소는 무시');
+  delete globalThis.caches;
 });

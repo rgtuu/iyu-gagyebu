@@ -87,3 +87,12 @@ test('이상한 주소는 열지 않는다, 저장 주소는 20개까지만', as
   await sw.fire('notificationclick', { notification: { close() {}, data: sw.shown.at(-1).data } });
   assert.deepEqual(sw.opened, ['https://x.test/app/#/']);
 });
+
+test('알림을 누르면 열 주소를 남겨 둔다 (iPhone이 주소를 무시할 때 앱이 읽어 감)', async () => {
+  const sw = makeSw({ ok: true, note: { text: '작성이 필요한 지출이 있습니다.', url: '#/r/AB12?push=1' } });
+  await sw.fire('push', {});
+  await sw.fire('notificationclick', { notification: { close() {}, data: sw.shown[0].data } });
+  const saved = JSON.parse(sw.store.get('https://x.test/app/__gb_open__'));
+  assert.equal(saved.url, '#/r/AB12?push=1');
+  assert.ok(Math.abs(Date.now() - saved.at) < 5000);
+});

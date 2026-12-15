@@ -9,7 +9,7 @@ import {
   SETTLE, isSettled, serverHas, transferUndoKind, shortDay, weekLabel, barPercents,
 } from './logic.js';
 import { call, getConfig, setConfig, isConfigured } from './api.js';
-import { pushSupported, isStandalone, syncSwConfig, pushState, fetchPushKey, enablePush, disablePush, testPush } from './push.js';
+import { pushSupported, isStandalone, syncSwConfig, pushState, fetchPushKey, enablePush, disablePush, testPush, takePendingOpen } from './push.js';
 import { queueStore } from './queue.js';
 import { loadSavedFont, saveFontFile, removeFont, hasFont } from './font.js';
 import { brandFor } from './brands.js';
@@ -1124,13 +1124,23 @@ async function render() {
   }
 }
 
+/** 알림을 눌러 들어왔으면 그 화면으로 간다 (서비스 워커가 남긴 주소). */
+async function openPending() {
+  const u = await takePendingOpen();
+  if (u && u !== location.hash) go(u);
+  return !!u;
+}
+
 async function boot() {
   loadSavedFont();
+  // 알림을 눌러 앱이 새로 켜졌으면 첫 화면을 그리기 전에 주소부터 바꾼다.
+  const first = await takePendingOpen();
+  if (first) history.replaceState(null, '', first);
   await refreshOps();
   window.addEventListener('hashchange', render);
   window.addEventListener('online', flush);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') { flush(); loadList().then(() => parseRoute(location.hash).name === 'home' && render()); }
+    if (document.visibilityState === 'visible') { openPending(); flush(); loadList().then(() => parseRoute(location.hash).name === 'home' && render()); }
   });
   setInterval(() => { if (state.ops.length || quickWaiting()) flush(); }, 30000);
   render();
@@ -1144,7 +1154,10 @@ async function boot() {
       const d = ev.data;
       if (!d || d.type !== 'open' || typeof d.url !== 'string') return;
       const u = new URL(d.url, location.href);
-      if (u.origin === location.origin && u.pathname === location.pathname && u.hash.startsWith('#/')) go(u.hash);
+      if (u.origin === location.origin && u.pathname === location.pathname && u.hash.startsWith('#/')) {
+        takePendingOpen();
+        if (u.hash !== location.hash) go(u.hash);
+      }
     });
     syncSwConfig();
   }

@@ -6,6 +6,7 @@ import { call, getConfig } from './api.js';
 
 const CONFIG_CACHE = 'gb-config';
 const CONFIG_KEY = './__gb_config__';
+const OPEN_KEY = './__gb_open__';
 
 /** iPhone은 홈 화면에 추가한 앱에서만 푸시가 된다 (iOS 16.4 이상). */
 export function pushSupported() {
@@ -25,6 +26,23 @@ export async function syncSwConfig() {
     if (!url || !token) { await c.delete(CONFIG_KEY); return; }
     await c.put(CONFIG_KEY, new Response(JSON.stringify({ url, token }), { headers: { 'Content-Type': 'application/json' } }));
   } catch (e) { /* 사생활 보호 모드 등: 푸시만 문구 없이 뜬다 */ }
+}
+
+/**
+ * 알림을 눌렀을 때 서비스 워커가 남긴 열 주소 (1분 안의 것만). 읽으면 지운다.
+ * iPhone은 알림으로 앱을 열 때 주소를 무시하거나 메시지를 잃기도 해서 앱이 직접 읽어 간다.
+ */
+export async function takePendingOpen(now = Date.now()) {
+  if (!('caches' in window)) return null;
+  try {
+    const c = await caches.open(CONFIG_CACHE);
+    const r = await c.match(OPEN_KEY);
+    if (!r) return null;
+    await c.delete(OPEN_KEY);
+    const v = await r.json();
+    const ok = v && typeof v.url === 'string' && /^#\/[0-9A-Za-z/_?=&.-]{0,120}$/.test(v.url) && now - Number(v.at) < 60000 && now - Number(v.at) > -5000;
+    return ok ? v.url : null;
+  } catch (e) { return null; }
 }
 
 export function b64urlToBytes(s) {
