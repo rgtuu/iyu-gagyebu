@@ -9,6 +9,7 @@ import {
   SETTLE, isSettled, serverHas, transferUndoKind, shortDay, weekLabel, barPercents,
 } from './logic.js';
 import { call, getConfig, setConfig, isConfigured } from './api.js';
+import { pushSupported, isStandalone, syncSwConfig, pushState, fetchPushKey, enablePush, disablePush, testPush } from './push.js';
 import { queueStore } from './queue.js';
 import { loadSavedFont, saveFontFile, removeFont, hasFont } from './font.js';
 import { brandFor } from './brands.js';
@@ -419,7 +420,39 @@ async function renderRecord(route) {
     }
     if (parseRoute(location.hash).id !== route.id) return null; // 그사이 다른 화면으로 갔다
   }
+  if (route.push && pushFits(tx)) return pushForm(tx, route);
   return recordForm(tx, route);
+}
+
+/** 푸시 화면으로 열 수 있는 건: 금액을 읽었고 이유를 받는 결제. 아니면 평소 입력 화면. */
+function pushFits(t) {
+  return t && t.kind === 'PAYMENT' && t.source !== 'COUPANG' && !needsAmount(t) && !needsAmountCheck(t) && t.amount !== null;
+}
+
+/**
+ * 결제 푸시를 눌러 연 화면 (FR-I13, 사용자 결정 2026-12-15): 가맹점과 시각, 큰 금액, 빈 이유 칸 하나.
+ * 안내 문구, 예시 칩, 버튼은 없다. 이유를 적고 Enter(완료)면 저장. 모양은 폰에서 본 뒤 다듬는다.
+ */
+function pushForm(t, route) {
+  const reasonInput = h('input', {
+    class: 'push-reason', maxLength: 200, value: t.reason || '', enterkeyhint: 'done', 'aria-label': '이유',
+  });
+  const form = h('form', { class: 'push-sheet', autocomplete: 'off' },
+    h('div', { class: 'push-head' },
+      h('span', { class: 'push-merchant', text: t.merchant || SOURCE_LABEL[t.source] || '' }),
+      h('span', { class: 'push-time', text: timeLabel(t.occurred_at, Date.now()) })),
+    h('div', { class: 'push-amount', text: won(Math.abs(t.amount)).replace('₩', '') + '원' }),
+    reasonInput);
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const reason = reasonInput.value.trim();
+    if (!reason) { reasonInput.focus(); return; }
+    reasonInput.blur();
+    await enqueue('update', { id: t.id, reason });
+    saved(route, t.id);
+  });
+  requestAnimationFrame(() => reasonInput.focus());
+  return h('main', { class: 'page' }, topbar('', backBtn()), form);
 }
 
 /**
@@ -796,10 +829,11 @@ function renderSettings() {
       labeled('저장소 주소', urlIn),
       labeled('쓰기 토큰', tokIn),
       h('div', { class: 'actions' },
-        h('button', { class: 'btn', onclick: () => { setConfig({ url: urlIn.value, token: tokIn.value }); toast('저장했어요'); } }, '저장'),
-        h('button', { class: 'btn primary', onclick: () => { setConfig({ url: urlIn.value, token: tokIn.value }); check(); } }, '연결 점검')),
+        h('button', { class: 'btn', onclick: () => { setConfig({ url: urlIn.value, token: tokIn.value }); syncSwConfig(); toast('저장했어요'); } }, '저장'),
+        h('button', { class: 'btn primary', onclick: () => { setConfig({ url: urlIn.value, token: tokIn.value }); syncSwConfig(); check(); } }, '연결 점검')),
       result),
     quickBox(),
+    notifyBox(),
     reportTokenBox(),
     h('section', { class: 'box' },
       h('h2', { class: 'sec', text: '단축어가 여는 주소' }),
@@ -838,6 +872,58 @@ function reportTokenBox() {
     h('h2', { class: 'sec', text: '보고 토큰' }),
     h('div', { class: 'actions one' }, h('button', { class: 'btn', onclick: copy }, '복사')),
     msg);
+}
+
+/**
+ * 설정 > 알림 (FR-I13~I16): 켜기, 끄기, 시험 알림. 서버가 푸시를 모르면 숨긴다.
+ * iPhone은 홈 화면에 추가한 앱에서만 켤 수 있다.
+ */
+function notifyBox() {
+  if (!isConfigured() || !serverHas(state.list, 'push')) return null;
+  const box = h('section', { class: 'box' }, h('h2', { class: 'sec', text: '알림' }));
+  const msg = h('p', { class: 'hint', 'aria-live': 'polite' });
+  if (!pushSupported() || !isStandalone()) {
+    box.append(h('p', { class: 'hint', text: '홈 화면에 추가한 앱에서 켤 수 있어요' }));
+    return box;
+  }
+  const row = h('div', { class: 'actions' });
+  let key = null;
+  const keyReady = fetchPushKey().then((k) => { key = k; }).catch(() => {});
+  const fail = (e) => {
+    const code = (e && e.code) || (e && e.name) || 'error';
+    msg.textContent = code === 'denied' ? '아이폰 설정 > 알림에서 이 앱을 허용해 주세요' : `안 됐어요 (${code})`;
+  };
+  const draw = async () => {
+    const st = await pushState().catch(() => 'off');
+    if (st === 'on') {
+      row.replaceChildren(
+        h('button', { class: 'btn', onclick: async () => { try { await disablePush(); msg.textContent = '껐어요'; draw(); } catch (e) { fail(e); } } }, '끄기'),
+        h('button', { class: 'btn primary', onclick: async () => {
+          msg.textContent = '보내는 중…';
+          try {
+            const r = await testPush();
+            const ok = r.some((x) => x.status >= 200 && x.status < 300);
+            msg.textContent = ok ? '보냈어요' : `보내지 못했어요 (${r.map((x) => x.status).join(', ') || '없음'})`;
+          } catch (e) { fail(e); }
+        } }, '시험 알림'));
+    } else {
+      row.replaceChildren(h('button', { class: 'btn primary', onclick: async () => {
+        // 누른 순간 바로 권한을 묻는다 (iPhone). 키를 아직 못 받았으면 기다린다.
+        try {
+          if (!key) await keyReady;
+          await enablePush(key);
+          msg.textContent = '켰어요';
+          draw();
+        } catch (e) { fail(e); }
+      } }, '켜기'));
+      row.className = 'actions one';
+      return;
+    }
+    row.className = 'actions';
+  };
+  draw();
+  box.append(row, msg);
+  return box;
 }
 
 /** 설정 > 빠른 버튼: 줄을 누르면 고치기 판, ≡를 끌면 순서, + 추가. */
@@ -1050,7 +1136,17 @@ async function boot() {
   await Promise.all([loadList(), loadCategories()]);
   if (parseRoute(location.hash).name === 'home') render();
   flush();
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    // 알림을 누르면 서비스 워커가 열 주소를 보낸다 (앱이 이미 열려 있을 때).
+    navigator.serviceWorker.addEventListener('message', (ev) => {
+      const d = ev.data;
+      if (!d || d.type !== 'open' || typeof d.url !== 'string') return;
+      const u = new URL(d.url, location.href);
+      if (u.origin === location.origin && u.pathname === location.pathname && u.hash.startsWith('#/')) go(u.hash);
+    });
+    syncSwConfig();
+  }
 }
 
 boot();

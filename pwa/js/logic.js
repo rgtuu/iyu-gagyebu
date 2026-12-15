@@ -234,7 +234,12 @@ export function parseRoute(hash) {
   const q = new URLSearchParams(qi >= 0 ? h.slice(qi + 1) : '');
   if (path === '' || path === '/') return { name: 'home' };
   const m = /^\/r\/([0-9A-Za-z]{10,40})$/.exec(path);
-  if (m) return { name: 'record', id: m[1], chain: q.get('chain') === '1' };
+  if (m) {
+    const r = { name: 'record', id: m[1], chain: q.get('chain') === '1' };
+    // 결제 푸시를 눌러 연 화면: 가맹점, 금액, 이유 칸만 (FR-I13)
+    if (q.get('push') === '1') r.push = true;
+    return r;
+  }
   if (path === '/new') return { name: 'new' };
   if (path === '/settings') return { name: 'settings' };
   const r = /^\/report(?:\/(\d{4}-\d{2}-\d{2})(?:\/([a-z_]{1,20}))?)?$/.exec(path);

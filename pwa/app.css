@@ -32,6 +32,7 @@
   --wait-soft: #fff6d6;
   --sky: #1ea7e4;
   --radius: 24px;
+  --push-line: #d5dbe0;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -40,6 +41,7 @@
     --ink: #f2f3f5; --ink-2: #d6d9de; --ink-3: #b3b8c0; --muted: #8b919a; --faint: #5d626b; --line: #2c2c35;
     --accent: #3182f6; --accent-press: #4c94f7; --accent-soft: #1b2a40; --accent-ink: #79b2ff;
     --warn: #ff6b73; --warn-soft: #3a1d20; --wait: #e8c35a; --wait-soft: #332a12; --sky: #4cc3f2;
+    --push-line: #3a3a44;
     color-scheme: dark;
   }
 }
@@ -380,3 +382,15 @@ button.sum:active { opacity: .6; }
 .cat-chip.on { background: var(--accent-soft); color: var(--accent-ink); }
 .cat-chip:active { transform: scale(.97); }
 @media (prefers-reduced-motion: reduce) { .wbar-fill, .cbar-fill { transition: none; } }
+
+/* 결제 푸시를 눌러 연 화면 (FR-I13): 가맹점과 시각, 큰 금액, 이유 칸 하나. 시안 4번 칸(얇은 둥근 테두리). */
+.push-sheet { background: var(--card); border-radius: var(--radius); padding: 22px 20px 20px; margin-top: 8px; }
+.push-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.push-merchant { font-size: 17px; font-weight: 700; color: var(--ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.push-time { flex: none; font-size: 14px; color: var(--muted); }
+.push-amount { margin: 10px 0 18px; font-size: 34px; font-weight: 800; letter-spacing: -0.02em; color: var(--ink); }
+.push-reason {
+  width: 100%; min-height: 44px; padding: 0 18px; border: 1px solid var(--push-line); border-radius: 22px;
+  background: transparent; color: var(--ink); font: inherit; font-size: 17px; -webkit-appearance: none; appearance: none;
+}
+.push-reason:focus { outline: none; border-color: var(--accent); }

@@ -10,6 +10,7 @@
  *   installDailyPurgeTrigger()  7일 지난 raw_signals를 매일 지우는 트리거를 건다
  *   installCoupangMailTrigger() 쿠팡 주문 메일을 10분마다 지메일에서 읽는 트리거를 건다
  *   pollCoupangMail()           위 트리거가 부른다. 손으로 실행해도 된다
+ *   installPushTriggers()       웹 푸시용 밤 10시, 아침 8시 트리거를 건다 (처음 실행할 때 외부 요청 권한을 묻는다)
  */
 
 // ---- 실행 환경 함수 (Node 테스트에서는 test/helpers.js가 대신한다) ----
@@ -33,6 +34,19 @@ function randomBytes_(n) {
     }
   }
   return out;
+}
+
+function toUnsignedBytes_(bytes) {
+  return bytes.map(function (b) { return (b + 256) % 256; });
+}
+function toSignedBytes_(bytes) {
+  return bytes.map(function (b) { return b > 127 ? b - 256 : b; });
+}
+function sha256Bytes_(bytes) {
+  return toUnsignedBytes_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, toSignedBytes_(bytes)));
+}
+function hmacSha256Bytes_(keyBytes, msgBytes) {
+  return toUnsignedBytes_(Utilities.computeHmacSignature(Utilities.MacAlgorithm.HMAC_SHA_256, toSignedBytes_(msgBytes), toSignedBytes_(keyBytes)));
 }
 
 // ---- 시트 저장소 ----
@@ -207,8 +221,29 @@ function buildCtx_() {
     kv: cacheKv_(),
     now: function () { return Date.now(); },
     lock: scriptLock_,
-    setReportToken: function (v) { props.setProperty('REPORT_TOKEN', v); }
+    setReportToken: function (v) { props.setProperty('REPORT_TOKEN', v); },
+    // 웹 푸시: VAPID 비밀키는 스크립트 속성에만 둔다. 전송은 잠금을 푼 뒤 (doPost가 afterJobs를 돈다).
+    vapid: {
+      get: function () { return props.getProperty('VAPID_PRIVATE_KEY'); },
+      set: function (v) { props.setProperty('VAPID_PRIVATE_KEY', v); }
+    },
+    http: function (url, opts) {
+      var res = UrlFetchApp.fetch(url, {
+        method: opts.method, headers: opts.headers, payload: opts.payload,
+        muteHttpExceptions: true, followRedirects: false
+      });
+      return { code: res.getResponseCode(), body: res.getContentText() };
+    },
+    afterJobs: [],
+    after: function (fn) { this.afterJobs.push(fn); }
   };
+}
+
+/** 잠금을 푼 뒤의 일 (푸시 전송). 실패해도 이미 만든 응답은 그대로다. */
+function runAfterJobs_(ctx) {
+  (ctx.afterJobs || []).forEach(function (fn) {
+    try { fn(); } catch (e) { console.error('after job: ' + (e && e.stack ? e.stack : e)); }
+  });
 }
 
 function jsonOut_(obj) {
@@ -227,7 +262,10 @@ function safeRun_(fn) {
 
 function doPost(e) {
   var body = e && e.postData ? e.postData.contents : '';
-  return jsonOut_(safeRun_(function () { return handlePost_(body, buildCtx_()); }));
+  var ctx = null;
+  var out = safeRun_(function () { ctx = buildCtx_(); return handlePost_(body, ctx); });
+  if (ctx) runAfterJobs_(ctx);
+  return jsonOut_(out);
 }
 
 function doGet(e) {
@@ -256,6 +294,7 @@ function setupAll() {
   initTokens();
   installDailyPurgeTrigger();
   installCoupangMailTrigger();
+  installPushTriggers();
   console.log('준비 끝. 시트 주소: ' + ss.getUrl());
 }
 
@@ -439,4 +478,35 @@ function decodeGmailPart_(part) {
   } catch (e) {
     return Utilities.newBlob(bytes).getDataAsString('UTF-8');
   }
+}
+
+// ---- 웹 푸시 트리거 (FR-I14, FR-I16). 시간 트리거는 정한 시각 앞뒤 15분 안에 돈다 ----
+
+function installPushTriggers() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    var f = t.getHandlerFunction();
+    if (f === 'pushEvening' || f === 'pushMorning') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('pushEvening').timeBased().atHour(22).nearMinute(0).everyDays(1).inTimezone('Asia/Seoul').create();
+  ScriptApp.newTrigger('pushMorning').timeBased().atHour(8).nearMinute(0).everyDays(1).inTimezone('Asia/Seoul').create();
+  // 외부 요청 권한을 여기서 한 번 묻게 한다 (푸시 서비스로 보내는 데 필요).
+  UrlFetchApp.getRequest('https://web.push.apple.com/');
+}
+
+function runPushJob_(fn) {
+  var ctx = buildCtx_();
+  var res = safeRun_(function () { return scriptLock_(function () { return fn(ctx); }); });
+  runAfterJobs_(ctx); // 전송은 잠금을 푼 뒤
+  console.log(JSON.stringify(res));
+  return res;
+}
+
+/** 밤 10시: 오늘 이유가 빈 결제가 있으면 한 번. */
+function pushEvening() {
+  return runPushJob_(runEveningPush_);
+}
+
+/** 아침 8시: 밤사이 들어온 결제를 묶어서 한 번. */
+function pushMorning() {
+  return runPushJob_(runMorningPush_);
 }

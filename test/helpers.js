@@ -13,6 +13,9 @@ function loadCore() {
     console,
     sha256Hex_: (s) => crypto.createHash('sha256').update(String(s), 'utf8').digest('hex'),
     randomBytes_: (n) => Array.from(crypto.randomBytes(n)),
+    sha256Bytes_: (b) => Array.from(crypto.createHash('sha256').update(Buffer.from(b)).digest()),
+    hmacSha256Bytes_: (k, m) => Array.from(crypto.createHmac('sha256', Buffer.from(k)).update(Buffer.from(m)).digest()),
+    BigInt,
   };
   vm.createContext(sandbox);
   const files = fs.readdirSync(SRC).filter((f) => f.endsWith('.js') && !f.startsWith('90_')).sort();

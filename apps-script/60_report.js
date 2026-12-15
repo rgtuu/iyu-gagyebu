@@ -398,6 +398,8 @@ function actionReportSave_(req, ctx) {
     repo.putReport(lastRow);
     refreshed = true;
   }
+  // 보고가 저장되면 알림 (같은 주는 한 번). 실패해도 보고는 그대로다.
+  try { onReportSavedForPush_(ctx, id); } catch (e) { console.error('push queue: ' + e); }
   return { ok: true, report: reportOut_(row), previous_refreshed: refreshed };
 }
 

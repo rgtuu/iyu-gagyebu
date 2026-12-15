@@ -45,6 +45,8 @@ test('주소 형식: 단축어가 여는 #/r/<id>', async () => {
   assert.deepEqual(parseRoute('#/'), { name: 'home' });
   assert.deepEqual(parseRoute('#/r/01KCE3ABCDEFGHJKMNPQRSTVWX'), { name: 'record', id: '01KCE3ABCDEFGHJKMNPQRSTVWX', chain: false });
   assert.deepEqual(parseRoute('#/r/01KCE3ABCDEFGHJKMNPQRSTVWX?chain=1'), { name: 'record', id: '01KCE3ABCDEFGHJKMNPQRSTVWX', chain: true });
+  assert.deepEqual(parseRoute('#/r/01KCE3ABCDEFGHJKMNPQRSTVWX?push=1'), { name: 'record', id: '01KCE3ABCDEFGHJKMNPQRSTVWX', chain: false, push: true });
+  assert.deepEqual(parseRoute('#/r/01KCE3ABCDEFGHJKMNPQRSTVWX?push=2'), { name: 'record', id: '01KCE3ABCDEFGHJKMNPQRSTVWX', chain: false });
   assert.deepEqual(parseRoute('#/new'), { name: 'new' });
   // 원문을 주소에 실어 보내는 방식은 없다 (사용자 결정 2026-12-14).
   assert.deepEqual(parseRoute('#/new?raw=' + encodeURIComponent('[Web발신]\n하나,12/14')), { name: 'new' });
@@ -358,8 +360,30 @@ test('보고 화면 파일이 서비스 워커 버전과 함께 올라감', () =
   const fs = require('node:fs');
   const root = path.join(__dirname, '..', 'pwa');
   const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-  assert.match(sw, /const VERSION = 'v20';/);
+  assert.match(sw, /const VERSION = 'v21';/);
   const app = fs.readFileSync(path.join(root, 'js', 'app.js'), 'utf8');
   assert.ok(app.includes("call('report_get'"));
   assert.ok(!/innerHTML/.test(app), '서버 글자는 textContent로만');
+});
+
+test('푸시: 서비스 워커가 알림을 띄우고 앱 주소만 연다, 공개키 변환', async () => {
+  const fs = require('node:fs');
+  const root = path.join(__dirname, '..', 'pwa');
+  const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
+  assert.ok(sw.includes("addEventListener('push'"));
+  assert.ok(sw.includes("addEventListener('notificationclick'"));
+  assert.ok(sw.includes("'./js/push.js'"));
+  assert.ok(sw.includes("action: 'push_note'"));
+  assert.ok(sw.includes("text: '작성이 필요한 지출이 있습니다.'"), '문구를 못 받아도 띄운다');
+  // safeUrl 정규식을 꺼내 시험
+  const re = new RegExp(/function safeUrl\(u\) \{\n\s+return typeof u === 'string' && (\/.+\/)\.test/.exec(sw)[1].slice(1, -1));
+  assert.ok(re.test('#/r/01KCE3ABCDEFGHJKMNPQRSTVWX?push=1'));
+  assert.ok(re.test('#/report'));
+  assert.ok(!re.test('https://evil.example.com/'));
+  assert.ok(!re.test('#/r/<img>'));
+  assert.ok(!re.test('javascript:alert(1)'));
+  globalThis.atob = globalThis.atob || ((s) => Buffer.from(s, 'base64').toString('binary'));
+  const { b64urlToBytes } = await load('push.js');
+  const bytes = require('node:crypto').randomBytes(65);
+  assert.deepEqual(Buffer.from(b64urlToBytes(bytes.toString('base64url'))), bytes);
 });

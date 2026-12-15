@@ -38,7 +38,13 @@ function actions_() {
     report_categorize: { need: 'report', run: actionReportCategorize_ },
     report_save: { need: 'report', run: actionReportSave_ },
     report_get: { need: 'any', run: actionReportGet_ },
-    report_token: { need: 'write', run: actionReportToken_ }
+    report_token: { need: 'write', run: actionReportToken_ },
+    // 웹 푸시 (70_push.js)
+    push_key: { need: 'read', run: actionPushKey_ },
+    push_subscribe: { need: 'write', run: actionPushSubscribe_ },
+    push_unsubscribe: { need: 'write', run: actionPushUnsubscribe_ },
+    push_test: { need: 'write', run: actionPushTest_ },
+    push_note: { need: 'write', run: actionPushNote_ }
   };
 }
 
@@ -177,6 +183,8 @@ function actionIngest_(req, ctx) {
     received_at: tx.received_at,
     expires_at: kstIso_(now + RAW_KEEP_DAYS_ * DAY_MS_, true)
   });
+  // 기록을 저장한 뒤에 알림을 건다. 실제 전송은 잠금을 푼 뒤 (ctx.after). 알림이 실패해도 기록은 그대로다.
+  try { onIngestedForPush_(ctx, tx); } catch (e) { console.error('push queue: ' + e); }
   return ingestReply_(tx, { topup_candidate: parsed.topup_candidate });
 }
 
@@ -364,7 +372,7 @@ function actionList_(req, ctx) {
     summary: spendSummary_(all, ctx.now(), claudeSettledIds_(safeReports_(ctx.repo))),
     hints: inputHints_(all),
     // 새 앱이 이 서버가 주간 보고, 정산, 내 계좌 이동을 아는지 알아보는 표시. 예전 서버는 이 키가 없다.
-    features: ['report', 'settle', 'transfer']
+    features: ['report', 'settle', 'transfer'].concat(ctx.vapid ? ['push'] : [])
   };
   // 빠른 버튼 목록을 같이 보낸다 (앱을 열 때 요청을 더 하지 않으려고). 못 읽으면 키를 빼서 앱이 가진 사본을 쓰게 한다.
   try { res.quick = readQuick_(ctx.repo); } catch (e) { console.error('quick read: ' + e); }
