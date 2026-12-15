@@ -1,7 +1,63 @@
 // 화면에 쓰는 순수 로직. DOM과 저장소를 모르므로 Node에서 테스트한다.
 
-/** 이유 칸 아래 고정 버튼. 누르면 그 말이 이유로 들어가고 바로 저장된다 (사용자 요청 2026-12-14). */
-export const QUICK_REASONS = ['담배', '커피'];
+/**
+ * 빠른 버튼 그림 (토스페이스). 담배와 커피는 전부터 쓰던 그림 파일 그대로다 (사용자 결정 2026-12-15).
+ * file은 pwa/img/emoji/ 아래 경로. name은 그림을 고를 때 이유 칸이 비어 있으면 먼저 넣는 말이다.
+ */
+export const QUICK_ICONS = [
+  ['cigarette', 'cigarette.png', '담배', '먹을 것'], ['coffee', 'coffee.png', '커피', '먹을 것'],
+  ['1F35A', '밥', '먹을 것'], ['1F35C', '국수', '먹을 것'], ['1F354', '햄버거', '먹을 것'], ['1F357', '치킨', '먹을 것'],
+  ['1F355', '피자', '먹을 것'], ['1F370', '디저트', '먹을 것'], ['1F36A', '간식', '먹을 것'], ['1F964', '음료', '먹을 것'],
+  ['1F9CB', '버블티', '먹을 것'], ['1F37A', '술', '먹을 것'],
+  ['1F695', '택시', '이동'], ['1F68C', '버스', '이동'], ['1F687', '지하철', '이동'], ['26FD', '주유', '이동'], ['1F17F', '주차', '이동'],
+  ['1F6D2', '장보기', '생활'], ['1F3EA', '편의점', '생활'], ['1F48A', '약', '생활'], ['1F3E5', '병원', '생활'], ['1F487', '미용실', '생활'],
+  ['1F455', '옷', '생활'], ['1F381', '선물', '생활'], ['1F4DA', '책', '생활'], ['1F3AC', '영화', '생활'], ['1F3AE', '게임', '생활'],
+  ['1F3CB', '운동', '생활'], ['1F4F1', '통신비', '생활'], ['1F9FE', '공과금', '생활'],
+].map((a) => (a.length === 4
+  ? { id: a[0], file: a[1], name: a[2], group: a[3] }
+  : { id: a[0], file: `toss/u${a[0]}.svg`, name: a[1], group: a[2] }));
+
+const ICON_BY_ID = new Map(QUICK_ICONS.map((i) => [i.id, i]));
+export function quickIcon(id) { return ICON_BY_ID.get(id) || null; }
+
+/** 이유 칸 아래 빠른 버튼. 누르면 그 말이 이유로 들어가고 바로 저장된다. 설정에서 고친다 (FR-L11). */
+export const DEFAULT_QUICK = [
+  { mode: 'icon', icon: 'cigarette', reason: '담배' },
+  { mode: 'icon', icon: 'coffee', reason: '커피' },
+];
+export const QUICK_MAX = 12;
+export const QUICK_REASON_MAX = 20;
+
+/**
+ * 폰에 저장된 빠른 버튼 목록을 믿을 수 있는 모양으로 바꾼다.
+ * 저장된 게 없거나 깨졌으면 기본값(담배, 커피). 빈 배열은 「다 지웠다」는 뜻이라 그대로 둔다.
+ * 그림이 없거나 모르는 그림이면 글자 버튼으로 보인다. 같은 이유는 하나만 남긴다.
+ */
+export function normalizeQuick(raw) {
+  if (!Array.isArray(raw)) return DEFAULT_QUICK.map((q) => ({ ...q }));
+  const out = [];
+  const seen = new Set();
+  for (const q of raw) {
+    if (!q || typeof q !== 'object') continue;
+    const reason = String(q.reason == null ? '' : q.reason).trim().slice(0, QUICK_REASON_MAX);
+    if (!reason || seen.has(reason)) continue;
+    const icon = quickIcon(q.icon) ? q.icon : null;
+    const mode = q.mode === 'icon' && icon ? 'icon' : 'text';
+    out.push({ mode, icon, reason });
+    seen.add(reason);
+    if (out.length >= QUICK_MAX) break;
+  }
+  return out;
+}
+
+/** 목록에서 from 자리의 버튼을 to 자리로 옮긴 새 목록. */
+export function moveItem(list, from, to) {
+  const a = list.slice();
+  if (from < 0 || from >= a.length) return a;
+  const [x] = a.splice(from, 1);
+  a.splice(Math.max(0, Math.min(a.length, to)), 0, x);
+  return a;
+}
 
 export const SOURCE_LABEL = {
   HANA_BANK: '하나은행',

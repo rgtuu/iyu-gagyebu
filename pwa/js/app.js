@@ -3,7 +3,7 @@
 
 import { won, timeLabel, isoKst, parseWonInput, memoText } from './format.js';
 import {
-  SOURCE_LABEL, QUICK_REASONS, needsAmountCheck, needsAmount, isTopupCandidate,
+  SOURCE_LABEL, QUICK_ICONS, QUICK_MAX, QUICK_REASON_MAX, quickIcon, normalizeQuick, moveItem, needsAmountCheck, needsAmount, isTopupCandidate,
   applyQueue, nextPendingId, parseRoute, flushQueue, newClientId,
 } from './logic.js';
 import { call, getConfig, setConfig, isConfigured } from './api.js';
@@ -79,9 +79,28 @@ function txAvatar(t) {
   return box;
 }
 
-const QUICK_ICON = { 담배: 'cigarette', 커피: 'coffee' };
-// 담배 버튼은 글자 없이 그림만 둔다 (사용자 결정 2026-12-14). 저장되는 이유는 그대로 「담배」다.
-const ICON_ONLY = new Set(['담배', '커피']);
+/* ---------- 빠른 버튼 (FR-L11) ---------- */
+// 목록은 이 폰의 localStorage에만 둔다. 서버와 시트는 모른다. 없거나 깨졌으면 담배, 커피.
+const KEY_QUICK = 'gb.quick';
+
+function loadQuick() {
+  try { return normalizeQuick(JSON.parse(localStorage.getItem(KEY_QUICK) || 'null')); } catch (e) { return normalizeQuick(null); }
+}
+
+function saveQuick(list) {
+  try { localStorage.setItem(KEY_QUICK, JSON.stringify(normalizeQuick(list))); } catch (e) { toast('저장하지 못했어요'); }
+}
+
+/** 빠른 버튼 그림 (토스페이스, img/emoji). */
+function quickImg(id) {
+  const ic = quickIcon(id);
+  return ic ? h('img', { class: 'emo', src: `img/emoji/${ic.file}`, alt: '', 'aria-hidden': 'true', draggable: false }) : null;
+}
+
+/** 버튼 얼굴: 그림 모드면 그림만, 글자 모드면 이유 글자. */
+function quickFace(q) {
+  return q.mode === 'icon' && quickIcon(q.icon) ? quickImg(q.icon) : h('span', { text: q.reason });
+}
 
 function toast(msg, action) {
   document.querySelectorAll('.toast').forEach((t) => t.remove());
@@ -359,11 +378,15 @@ function recordForm(tx, route) {
   if (reasonInput) {
     form.append(labeled('이유', reasonInput));
     // 고정 버튼: 누르면 이유가 들어가고 바로 저장된다.
-    form.append(h('div', { class: 'quick' }, QUICK_REASONS.map((r) => h('button', {
-      type: 'button', class: 'btn quick-btn',
-      onclick: () => { reasonInput.value = r; form.requestSubmit(); },
-      'aria-label': r,
-    }, QUICK_ICON[r] ? emoji(QUICK_ICON[r]) : null, ICON_ONLY.has(r) ? null : h('span', { text: r })))));
+    // 빠른 버튼: 누르면 이유가 들어가고 바로 저장된다. 목록은 설정에서 고친다.
+    const quick = loadQuick();
+    if (quick.length) {
+      form.append(h('div', { class: 'quick' }, quick.map((q) => h('button', {
+        type: 'button', class: 'btn quick-btn',
+        onclick: () => { reasonInput.value = q.reason; form.requestSubmit(); },
+        'aria-label': q.reason,
+      }, quickFace(q)))));
+    }
   }
 
   form.append(h('div', { class: 'actions sticky one' }, h('button', { type: 'submit', class: 'btn primary' }, '저장')));
@@ -499,6 +522,7 @@ function renderSettings() {
         h('button', { class: 'btn', onclick: () => { setConfig({ url: urlIn.value, token: tokIn.value }); toast('저장했어요'); } }, '저장'),
         h('button', { class: 'btn primary', onclick: () => { setConfig({ url: urlIn.value, token: tokIn.value }); check(); } }, '연결 점검')),
       result),
+    quickBox(),
     h('section', { class: 'box' },
       h('h2', { class: 'sec', text: '단축어가 여는 주소' }),
       h('code', { class: 'code', text: `${host}#/r/<id>` })),
@@ -507,6 +531,140 @@ function renderSettings() {
       h('h2', { class: 'sec', text: '전송 대기' }),
       h('p', { text: state.ops.length ? `${state.ops.length}건 대기 중` : '대기 중인 작업 없음' }),
       h('button', { class: 'btn', onclick: () => { flush(); toast('보내는 중이에요'); } }, '지금 보내기')));
+}
+
+/** 설정 > 빠른 버튼: 줄을 누르면 고치기 판, ≡를 끌면 순서, + 추가. */
+function quickBox() {
+  const box = h('section', { class: 'box qbox' });
+  const draw = () => {
+    const list = loadQuick();
+    const ul = h('ul', { class: 'ql' });
+    list.forEach((q, i) => {
+      const li = h('li', { class: 'qr' });
+      const handle = h('button', { type: 'button', class: 'handle', 'aria-label': `${q.reason} 순서 옮기기`, text: '≡' });
+      handle.addEventListener('pointerdown', (e) => dragRow(e, li, ul, i, (to) => { saveQuick(moveItem(loadQuick(), i, to)); draw(); }));
+      li.append(
+        h('button', { type: 'button', class: 'qr-main', onclick: () => quickSheet(i, draw) },
+          h('span', { class: 'chipv' + (q.mode === 'icon' && quickIcon(q.icon) ? '' : ' txt') }, quickFace(q)),
+          h('span', { class: 'qr-name', text: q.reason })),
+        handle);
+      ul.append(li);
+    });
+    box.replaceChildren(h('h2', { class: 'sec', text: '빠른 버튼' }), ul,
+      list.length < QUICK_MAX
+        ? h('button', { type: 'button', class: 'add', onclick: () => quickSheet(-1, draw) }, h('span', { class: 'plus', 'aria-hidden': 'true', text: '+' }), '추가')
+        : null);
+  };
+  draw();
+  return box;
+}
+
+/** 줄 끌기: 손가락을 따라 줄이 움직이고, 놓은 자리로 순서를 바꾼다. */
+function dragRow(e, li, ul, from, done) {
+  e.preventDefault();
+  const rows = [...ul.children];
+  const rowH = li.offsetHeight || 60;
+  const y0 = e.clientY;
+  let to = from;
+  li.classList.add('drag');
+  const move = (ev) => {
+    const dy = ev.clientY - y0;
+    li.style.transform = `translateY(${dy}px)`;
+    to = Math.max(0, Math.min(rows.length - 1, from + Math.round(dy / rowH)));
+    rows.forEach((r, i) => {
+      if (r === li) return;
+      const shift = from < to && i > from && i <= to ? -rowH : from > to && i < from && i >= to ? rowH : 0;
+      r.style.transform = shift ? `translateY(${shift}px)` : '';
+    });
+  };
+  const end = () => {
+    removeEventListener('pointermove', move);
+    removeEventListener('pointerup', end);
+    removeEventListener('pointercancel', end);
+    if (to !== from) done(to);
+    else { li.classList.remove('drag'); li.style.transform = ''; }
+  };
+  addEventListener('pointermove', move);
+  addEventListener('pointerup', end);
+  addEventListener('pointercancel', end);
+}
+
+/** 아래에서 올라오는 고치기 판. index -1이면 새 버튼. */
+function quickSheet(index, onDone) {
+  const list = loadQuick();
+  const cur = index >= 0 ? list[index] : null;
+  let mode = cur ? cur.mode : 'icon';
+  let icon = cur ? cur.icon : null;
+
+  const reasonIn = h('input', { class: 'field', maxLength: QUICK_REASON_MAX, value: cur ? cur.reason : '', enterkeyhint: 'done', 'aria-label': '이유' });
+  const prev = h('div', { class: 'qs-prev' });
+  const showPrev = () => {
+    const q = { mode, icon, reason: reasonIn.value.trim() || '이유' };
+    prev.replaceChildren(h('span', { class: 'chipv big' + (q.mode === 'icon' && quickIcon(icon) ? '' : ' txt') }, quickFace(q)));
+  };
+  const tiles = [];
+  const pickBox = h('div', { class: 'pick' },
+    [...new Set(QUICK_ICONS.map((i) => i.group))].flatMap((g) => [
+      h('p', { class: 'pg', text: g }),
+      h('div', { class: 'pgrid' }, QUICK_ICONS.filter((i) => i.group === g).map((ic) => {
+        const b = h('button', {
+          type: 'button', class: 'pi', 'aria-label': ic.name,
+          onclick: () => { icon = ic.id; if (!reasonIn.value.trim()) reasonIn.value = ic.name; mark(); showPrev(); },
+        }, quickImg(ic.id));
+        b.dataset.id = ic.id;
+        tiles.push(b);
+        return b;
+      })),
+    ]));
+  const pickLab = h('div', { class: 'lab' }, h('span', { class: 'label', text: '그림' }), pickBox);
+  const mark = () => tiles.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.id === icon)));
+  const segBtns = [['icon', '그림'], ['text', '글자']].map(([m, label]) => h('button', {
+    type: 'button', onclick: () => { mode = m; setMode(); },
+  }, label));
+  const setMode = () => {
+    segBtns.forEach((b, i) => b.setAttribute('aria-pressed', String((i === 0 ? 'icon' : 'text') === mode)));
+    pickLab.hidden = mode !== 'icon';
+    showPrev();
+  };
+  reasonIn.addEventListener('input', showPrev);
+
+  const close = () => {
+    wrap.classList.remove('open');
+    document.documentElement.classList.remove('sheet-open');
+    setTimeout(() => wrap.remove(), 220);
+  };
+  const save = () => {
+    const reason = reasonIn.value.trim();
+    if (!reason) { reasonIn.focus(); return; }
+    const q = { mode: mode === 'icon' && !quickIcon(icon) ? 'text' : mode, icon, reason };
+    const next = loadQuick();
+    const dup = next.findIndex((x, i) => x.reason === reason && i !== index);
+    if (dup >= 0) { toast('같은 이유의 버튼이 있어요'); return; }
+    if (index >= 0) next[index] = q; else next.push(q);
+    saveQuick(next);
+    close();
+    onDone();
+  };
+  reasonIn.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); save(); } });
+
+  const sheet = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': cur ? '빠른 버튼 고치기' : '빠른 버튼 추가' },
+    h('div', { class: 'grab', 'aria-hidden': 'true' }),
+    prev,
+    h('div', { class: 'seg' }, segBtns),
+    pickLab,
+    h('div', { class: 'lab' }, h('span', { class: 'label', text: '이유' }), reasonIn),
+    h('div', { class: 'qs-acts' },
+      h('button', { type: 'button', class: 'btn primary', onclick: save }, '저장'),
+      cur ? h('button', {
+        type: 'button', class: 'btn danger',
+        onclick: () => { saveQuick(loadQuick().filter((_, i) => i !== index)); close(); onDone(); },
+      }, '삭제') : null));
+  const wrap = h('div', { class: 'sheet-wrap' }, h('div', { class: 'sheet-bg', onclick: close }), sheet);
+  mark();
+  setMode();
+  document.body.append(wrap);
+  document.documentElement.classList.add('sheet-open');
+  requestAnimationFrame(() => requestAnimationFrame(() => wrap.classList.add('open')));
 }
 
 /** 글꼴: 머니그라피 파일을 이 기기에만 넣는다 (js/font.js). */
@@ -542,6 +700,8 @@ async function render() {
   const seq = ++renderSeq;
   const route = parseRoute(location.hash);
   document.querySelectorAll('.saved').forEach((x) => x.remove());
+  document.querySelectorAll('.sheet-wrap').forEach((x) => x.remove());
+  document.documentElement.classList.remove('sheet-open');
   let node;
   if (route.name === 'home') node = renderHome();
   else if (route.name === 'settings') node = renderSettings();

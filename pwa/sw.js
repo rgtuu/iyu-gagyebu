@@ -2,7 +2,7 @@
 // 저장소 API 응답은 저장하지 않는다 (기록의 원본은 언제나 서버).
 // 파일을 고치면 VERSION을 올린다.
 
-const VERSION = 'v17';
+const VERSION = 'v18';
 const CACHE = 'iyu-gagyebu-' + VERSION;
 const FILES = [
   './', './index.html', './app.css', './manifest.webmanifest',
@@ -10,6 +10,17 @@ const FILES = [
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
   './fonts/PretendardVariable.woff2',
   './img/won-mark.png', './img/emoji/bank.png', './img/emoji/card.png', './img/emoji/cigarette.png', './img/emoji/coffee.png', './img/emoji/gear.png', './img/emoji/memo.png', './img/emoji/moneybag.png', './img/emoji/package.png', './img/emoji/pencil.png',
+  // 빠른 버튼 그림 (토스페이스 원본, js/logic.js QUICK_ICONS)
+  './img/emoji/toss/u1F17F.svg', './img/emoji/toss/u1F354.svg', './img/emoji/toss/u1F355.svg',
+  './img/emoji/toss/u1F357.svg', './img/emoji/toss/u1F35A.svg', './img/emoji/toss/u1F35C.svg',
+  './img/emoji/toss/u1F36A.svg', './img/emoji/toss/u1F370.svg', './img/emoji/toss/u1F37A.svg',
+  './img/emoji/toss/u1F381.svg', './img/emoji/toss/u1F3AC.svg', './img/emoji/toss/u1F3AE.svg',
+  './img/emoji/toss/u1F3CB.svg', './img/emoji/toss/u1F3E5.svg', './img/emoji/toss/u1F3EA.svg',
+  './img/emoji/toss/u1F455.svg', './img/emoji/toss/u1F487.svg', './img/emoji/toss/u1F48A.svg',
+  './img/emoji/toss/u1F4DA.svg', './img/emoji/toss/u1F4F1.svg', './img/emoji/toss/u1F687.svg',
+  './img/emoji/toss/u1F68C.svg', './img/emoji/toss/u1F695.svg', './img/emoji/toss/u1F6D2.svg',
+  './img/emoji/toss/u1F964.svg', './img/emoji/toss/u1F9CB.svg', './img/emoji/toss/u1F9FE.svg',
+  './img/emoji/toss/u26FD.svg',
 ];
 
 self.addEventListener('install', (e) => {

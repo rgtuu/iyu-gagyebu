@@ -208,9 +208,61 @@ test('카테고리 이름: 가운뎃점 없음, 화면 기본값이 시트 초�
   assert.deepEqual(pwa, seed);
 });
 
-test('고정 이유 버튼은 담배와 커피 두 개', async () => {
-  const { QUICK_REASONS } = await load('logic.js');
-  assert.deepEqual(QUICK_REASONS, ['담배', '커피']);
+test('빠른 버튼 기본값은 담배, 커피 그림 버튼 (FR-L11)', async () => {
+  const { DEFAULT_QUICK, normalizeQuick } = await load('logic.js');
+  assert.deepEqual(DEFAULT_QUICK.map((q) => [q.mode, q.icon, q.reason]), [['icon', 'cigarette', '담배'], ['icon', 'coffee', '커피']]);
+  // 저장된 게 없거나 깨졌으면 기본값
+  for (const raw of [null, undefined, 'x', 3, {}]) assert.deepEqual(normalizeQuick(raw), DEFAULT_QUICK);
+  // 기본값을 돌려줄 때 복사본이라 고쳐도 기본값이 안 바뀐다
+  normalizeQuick(null)[0].reason = '바뀜';
+  assert.equal(DEFAULT_QUICK[0].reason, '담배');
+});
+
+test('빠른 버튼 목록 정리: 빈 목록 유지, 모르는 그림은 글자, 빈 이유와 같은 이유는 뺀다', async () => {
+  const { normalizeQuick, QUICK_MAX, QUICK_REASON_MAX } = await load('logic.js');
+  assert.deepEqual(normalizeQuick([]), []);
+  assert.deepEqual(normalizeQuick([
+    { mode: 'icon', icon: '1F695', reason: ' 택시 ' },
+    { mode: 'icon', icon: 'nope', reason: '점심' },
+    { mode: 'icon', reason: '간식' },
+    { mode: 'text', icon: '1F35A', reason: '밥' },
+    { mode: 'icon', icon: '1F695', reason: '택시' },
+    { mode: 'text', reason: '   ' },
+    null, 'x',
+  ]), [
+    { mode: 'icon', icon: '1F695', reason: '택시' },
+    { mode: 'text', icon: null, reason: '점심' },
+    { mode: 'text', icon: null, reason: '간식' },
+    { mode: 'text', icon: '1F35A', reason: '밥' },
+  ]);
+  assert.equal(normalizeQuick([{ mode: 'text', reason: 'ㄱ'.repeat(50) }])[0].reason.length, QUICK_REASON_MAX);
+  const many = Array.from({ length: 30 }, (_, i) => ({ mode: 'text', reason: `이유${i}` }));
+  assert.equal(normalizeQuick(many).length, QUICK_MAX);
+});
+
+test('빠른 버튼 순서 바꾸기', async () => {
+  const { moveItem } = await load('logic.js');
+  assert.deepEqual(moveItem(['a', 'b', 'c', 'd'], 0, 2), ['b', 'c', 'a', 'd']);
+  assert.deepEqual(moveItem(['a', 'b', 'c', 'd'], 3, 0), ['d', 'a', 'b', 'c']);
+  assert.deepEqual(moveItem(['a', 'b'], 1, 9), ['a', 'b']);
+  assert.deepEqual(moveItem(['a', 'b'], 5, 0), ['a', 'b']);
+  const src = ['a', 'b'];
+  moveItem(src, 0, 1);
+  assert.deepEqual(src, ['a', 'b']);
+});
+
+test('빠른 버튼 그림: 파일이 있고, 서비스 워커가 저장하고, 토스페이스 라이선스가 같이 있다', async () => {
+  const fs = require('node:fs');
+  const { QUICK_ICONS } = await load('logic.js');
+  const root = path.join(__dirname, '..', 'pwa');
+  const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
+  assert.equal(new Set(QUICK_ICONS.map((i) => i.id)).size, QUICK_ICONS.length);
+  for (const ic of QUICK_ICONS) {
+    assert.ok(fs.existsSync(path.join(root, 'img', 'emoji', ic.file)), ic.file);
+    assert.ok(sw.includes(`'./img/emoji/${ic.file}'`), `sw.js에 ${ic.file}`);
+    assert.ok(ic.name && ic.group, ic.id);
+  }
+  assert.match(fs.readFileSync(path.join(root, 'img', 'emoji', 'toss', 'LICENSE.txt'), 'utf8'), /토스페이스 라이선스 전문/);
 });
 
 test('쿠팡 주문은 이유 없이 DONE (사용자 결정 2026-12-14)', async () => {
