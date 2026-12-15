@@ -360,7 +360,7 @@ test('보고 화면 파일이 서비스 워커 버전과 함께 올라감', () =
   const fs = require('node:fs');
   const root = path.join(__dirname, '..', 'pwa');
   const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-  assert.match(sw, /const VERSION = 'v23';/);
+  assert.match(sw, /const VERSION = 'v24';/);
   const app = fs.readFileSync(path.join(root, 'js', 'app.js'), 'utf8');
   assert.ok(app.includes("call('report_get'"));
   assert.ok(!/innerHTML/.test(app), '서버 글자는 textContent로만');
@@ -407,4 +407,49 @@ test('알림을 눌러 남긴 주소: 1분 안의 안전한 주소만, 읽으면
   store.set('./__gb_open__', JSON.stringify({ url: 'https://evil.test/', at: now }));
   assert.equal(await takePendingOpen(now), null, '앱 밖 주소는 무시');
   delete globalThis.caches;
+});
+
+test('서버 호출: 15초까지 기다리고, 읽기만 한 번 더 부른다', async () => {
+  const store = new Map([['gb.api_url', 'https://example.test/exec'], ['gb.write_token', 't']]);
+  globalThis.localStorage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+  const sent = [];
+  let plan = [];
+  globalThis.fetch = async (url, init) => {
+    sent.push(JSON.parse(init.body).action);
+    const step = plan.shift();
+    if (step === 'fail') throw new TypeError('Load failed');
+    if (step === 'hang') {
+      return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new Error('aborted'))));
+    }
+    return { json: async () => ({ ok: true, step }) };
+  };
+  const { call, DEFAULT_TIMEOUT_MS, READ_ACTIONS } = await load('api.js');
+  assert.equal(DEFAULT_TIMEOUT_MS, 15000);
+  for (const a of ['update', 'create', 'delete', 'quick_set', 'push_test', 'push_subscribe', 'report_token']) {
+    assert.ok(!READ_ACTIONS.has(a), `${a}는 쓰기라 다시 부르지 않음`);
+  }
+
+  plan = ['fail', 'second'];
+  assert.equal((await call('list', {}, 15000, { retryDelayMs: 0 })).step, 'second', '목록은 한 번 실패해도 받아 온다');
+  assert.deepEqual(sent, ['list', 'list']);
+
+  sent.length = 0;
+  plan = ['fail', 'fail'];
+  await assert.rejects(call('list', {}, 15000, { retryDelayMs: 0 }), (e) => e.code === 'network');
+  assert.equal(sent.length, 2, '두 번까지만');
+
+  sent.length = 0;
+  plan = ['fail', 'second'];
+  await assert.rejects(call('update', { id: 'x', reason: 'r' }), (e) => e.code === 'network');
+  assert.deepEqual(sent, ['update'], '쓰기는 큐가 다시 보내므로 여기서 다시 부르지 않는다');
+
+  sent.length = 0;
+  plan = ['hang', 'second'];
+  assert.equal((await call('get', { id: 'x' }, 20, { retryDelayMs: 0 })).step, 'second', '답이 없으면 끊고 다시 부른다');
+
+  globalThis.fetch = async () => ({ json: async () => ({ ok: false, error: 'not_found' }) });
+  sent.length = 0;
+  await assert.rejects(call('get', { id: 'x' }, 15000, { retryDelayMs: 0 }), (e) => e.code === 'not_found');
+  delete globalThis.fetch;
+  delete globalThis.localStorage;
 });

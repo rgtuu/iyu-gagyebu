@@ -19,6 +19,7 @@ function makeSw(noteResponse, opts = {}) {
   store.set('https://x.test/app/__gb_config__', JSON.stringify({ url: 'https://srv.test/exec', token: 't' }));
   const shown = []; const closed = []; const listeners = {}; const opened = []; const posted = [];
   let fetchGate = opts.fetchGate || Promise.resolve();
+  const calls = { n: 0 };
   const self = {
     location: { origin: 'https://x.test' },
     addEventListener(t, f) { listeners[t] = f; },
@@ -32,13 +33,19 @@ function makeSw(noteResponse, opts = {}) {
   };
   const ctx = {
     self, caches: { open: async () => cache, keys: async () => [], delete: async () => true },
-    fetch: async () => { await fetchGate; if (noteResponse instanceof Error) throw noteResponse; return { json: async () => noteResponse }; },
+    fetch: async () => {
+      calls.n += 1;
+      await fetchGate;
+      const r = Array.isArray(noteResponse) ? noteResponse[Math.min(calls.n, noteResponse.length) - 1] : noteResponse;
+      if (r instanceof Error) throw r;
+      return { json: async () => r };
+    },
     Response: class { constructor(b) { this.b = b; } async text() { return this.b; } },
     URL, AbortController, setTimeout, clearTimeout, console, Date, Math, JSON, Promise,
   };
   vm.runInNewContext(src, ctx);
   const fire = async (type, ev) => { let p; listeners[type]({ ...ev, waitUntil(x) { p = x; } }); await p; };
-  return { shown, closed, opened, posted, store, fire };
+  return { shown, closed, opened, posted, store, fire, calls };
 }
 
 test('결제 알림: 바로 기본 문구, 다시 띄우지 않음, 누르면 기록으로', async () => {
@@ -95,4 +102,16 @@ test('알림을 누르면 열 주소를 남겨 둔다 (iPhone이 주소를 무�
   const saved = JSON.parse(sw.store.get('https://x.test/app/__gb_open__'));
   assert.equal(saved.url, '#/r/AB12?push=1');
   assert.ok(Math.abs(Date.now() - saved.at) < 5000);
+});
+
+test('서버가 한 번 실패하면 한 번 더 불러 문구를 바꾼다 (두 번까지만)', async () => {
+  const sw = makeSw([new Error('offline'), { ok: true, note: { text: '이번 주 보고가 도착했습니다.', url: '#/report' } }]);
+  await sw.fire('push', {});
+  assert.equal(sw.calls.n, 2);
+  assert.equal(sw.shown.at(-1).text, '이번 주 보고가 도착했습니다.');
+
+  const sw2 = makeSw(new Error('offline'));
+  await sw2.fire('push', {});
+  assert.equal(sw2.calls.n, 2, '세 번은 부르지 않는다');
+  assert.equal(sw2.shown.length, 1);
 });

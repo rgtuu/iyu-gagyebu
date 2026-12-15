@@ -3,7 +3,7 @@
 // 푸시: 서버는 내용 없는 푸시를 보낸다. 깨어나면 기본 문구로 바로 띄우고, push_note로 문구와 열 주소를 받아 채운다.
 // 파일을 고치면 VERSION을 올린다.
 
-const VERSION = 'v23';
+const VERSION = 'v24';
 const CACHE = 'iyu-gagyebu-' + VERSION;
 const FILES = [
   './', './index.html', './app.css', './manifest.webmanifest',
@@ -61,11 +61,23 @@ async function readConfig() {
   return r ? r.json() : null;
 }
 
+// 서버가 오래 쉬었다 깨면 첫 응답이 늦다. 10초씩 두 번까지 부른다 (알림은 이미 떠 있다).
 async function fetchNote() {
   const cfg = await readConfig();
   if (!cfg || !cfg.url || !cfg.token) return null;
+  for (let n = 0; ; n += 1) {
+    try {
+      return await fetchNoteOnce(cfg);
+    } catch (e) {
+      if (n >= 1) throw e;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+}
+
+async function fetchNoteOnce(cfg) {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 8000);
+  const timer = setTimeout(() => ctrl.abort(), 10000);
   try {
     const res = await fetch(cfg.url, {
       method: 'POST',

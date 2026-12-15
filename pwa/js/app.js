@@ -320,7 +320,14 @@ function renderHome() {
     // 목록이 오기 전: 글자 대신 실제 홈과 같은 모양의 회색 뼈대를 먼저 보인다 (FR 스켈레톤 로딩).
     main.append(...homeSkeleton());
   } else if (!v) {
-    main.append(h('p', { class: 'muted center', text: `불러오지 못했어요 (${state.listError})` }));
+    main.append(h('p', { class: 'muted center', text: `불러오지 못했어요 (${state.listError})` }),
+      h('p', { class: 'center' }, h('button', { class: 'btn', onclick: async (ev) => {
+        ev.currentTarget.disabled = true;
+        state.listError = null;
+        render();
+        await loadList();
+        if (parseRoute(location.hash).name === 'home') render();
+      } }, '다시 불러오기')));
   } else {
     const s = v.summary || { today: 0, week: 0, month: 0 };
     const summary = h('section', { class: 'summary' },
@@ -664,7 +671,7 @@ function nextAfter(id) {
 async function loadReport(week) {
   const key = week || 'now';
   if (state.report && state.report.key === key) return state.report.data;
-  const r = await call('report_get', week ? { weeks: 5, week } : { weeks: 5 }, 10000);
+  const r = await call('report_get', week ? { weeks: 5, week } : { weeks: 5 });
   if (Array.isArray(r.categories) && r.categories.length) {
     // 보고 화면의 카테고리 이름을 이 기기 사본에도 반영한다 (숨긴 옛 카테고리 이름은 그대로 둔다).
     const known = new Map(state.cats.map((c) => [c.id, c]));
