@@ -408,21 +408,28 @@ button.sum:active { opacity: .6; }
 .ptr.spin > span { animation: ptr-spin 0.7s linear infinite; }
 .ptr-anim { transition: top 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s; }
 @keyframes ptr-spin { to { transform: rotate(360deg); } }
-/* 일그러진 얼굴 이모지(시스템 애플 이모지). 불러오는 동안 좌우로 살짝 흔들린다. */
+/* 직접 그린 얼굴 (js/face.js). 당길 때 눈 뜨고, 불러오는 동안 꿈뻑꿈뻑:
+   한 번에 1초 = 감기 0.5초 + 뜨기 0.5초, 쉬지 않고 되풀이 (사용자 결정 2026-12-16). */
 .ptr.face { width: 32px; height: 32px; padding: 0; }
-.ptr.face > span {
-  width: 32px; height: 32px; border: 0; border-radius: 0;
-  font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif;
-  font-size: 28px; line-height: 32px; text-align: center; letter-spacing: 0;
+.ptr.face > span { width: 32px; height: 32px; border: 0; border-radius: 0; }
+.face-svg { display: block; width: 32px; height: 32px; overflow: visible; }
+.face-svg .ff-line { fill: none; stroke: #7a4a10; stroke-linecap: round; }
+.face-svg .ff-lid { transform-box: fill-box; transform-origin: 50% 0; transform: scaleY(0); }
+.face-svg .ff-lash { fill: none; stroke: #6b3d0c; stroke-linecap: round; opacity: 0; }
+.face-svg.blink .ff-lid { animation: face-lid 1s infinite; }
+.face-svg.blink .ff-lash { animation: face-lash 1s infinite; }
+@keyframes face-lid {
+  0% { transform: scaleY(0); animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1); }
+  50% { transform: scaleY(1); animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1); }
+  100% { transform: scaleY(0); }
 }
-.ptr.face.spin > span { animation: ptr-wobble 0.9s ease-in-out infinite; }
-@keyframes ptr-wobble {
-  0%, 100% { transform: rotate(-10deg) scale(1); }
-  50% { transform: rotate(10deg) scale(1.08); }
+@keyframes face-lash {
+  0%, 42% { opacity: 0; }
+  50% { opacity: 1; }
+  58%, 100% { opacity: 0; }
 }
+
 @media (prefers-reduced-motion: reduce) {
   .ptr-anim { transition: none; }
   .ptr.spin > span { animation-duration: 1.4s; }
-  .ptr.face.spin > span { animation: ptr-pulse 1.6s ease-in-out infinite; }
 }
-@keyframes ptr-pulse { 50% { opacity: 0.55; } }

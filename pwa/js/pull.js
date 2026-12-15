@@ -1,14 +1,14 @@
-// 당겨서 새로고침 (FR-L15): 홈 맨 위에서 아래로 당기면 작은 회전 표시가 돌고 목록을 새로 불러온다.
+// 당겨서 새로고침 (FR-L15): 홈 맨 위에서 아래로 당기면 노란 얼굴이 나오고, 놓으면 꿈뻑이며 목록을 새로 불러온다.
+import { makeFace, startBlinking } from './face.js';
+
 // 글자 안내는 넣지 않는다 (사용자 결정: 화면에 설명 글을 두지 않는다).
 // body가 overscroll-behavior: none 이라 iOS 고무줄 효과가 없으므로 터치로 직접 그린다.
 
 export const PULL_MAX = 96; // 화면이 내려가는 최대 거리(px)
 export const PULL_TRIGGER = 64; // 이만큼 내려가면 놓았을 때 새로고침
 export const PULL_HOLD = 52; // 새로고침하는 동안 머무는 거리
-const MIN_SPIN_MS = 450; // 너무 빨리 끝나면 깜빡여 보이므로 최소한 이만큼은 돈다
-// 당길 때 보이는 표시: 애플 「일그러진 얼굴」 이모지 (U+1FAEA, 유니코드 17, iOS 26.4부터). 사용자 결정 2026-12-16.
-// 기기에 이 이모지가 없으면 예전 회전 원을 쓴다.
-export const PULL_FACE = '\u{1FAEA}';
+const MIN_SPIN_MS = 1000; // 너무 빨리 끝나도 꿈뻑 한 번(1초)은 보인다
+// 표시는 직접 그린 노란 얼굴 (js/face.js): 당길 때 눈 뜨고, 놓으면 불러오는 동안 꿈뻑꿈뻑 (사용자 결정 2026-12-16).
 
 /** 손가락이 움직인 거리(dy)를 화면이 내려가는 거리로 바꾼다. 당길수록 무거워진다. */
 export function pullDistance(dy) {
@@ -26,10 +26,12 @@ export function setupPull({ target, enabled, onRefresh }) {
   const ind = document.createElement('div');
   ind.className = 'ptr';
   ind.setAttribute('aria-hidden', 'true');
-  const face = emojiSupported(PULL_FACE);
   const ring = document.createElement('span');
-  if (face) { ind.classList.add('face'); ring.textContent = PULL_FACE; }
+  const face = makeFace();
+  ind.classList.add('face');
+  ring.append(face);
   ind.append(ring);
+  let stopBlink = null;
   document.body.append(ind);
   target.style.position = 'relative';
 
@@ -44,13 +46,12 @@ export function setupPull({ target, enabled, onRefresh }) {
     ind.style.opacity = String(Math.min(1, d / PULL_TRIGGER));
     ind.style.transform = `translate3d(-50%, ${d - 44}px, 0)`;
     if (busy) return;
-    // 원은 당기는 만큼 돌고, 얼굴은 작게 시작해 커지면서 살짝 기운다.
-    const k = Math.min(1, d / PULL_TRIGGER);
-    ring.style.transform = face ? `scale(${0.5 + 0.5 * k}) rotate(${-12 * k}deg)` : `rotate(${d * 4}deg)`;
+    // 얼굴은 눈을 뜬 채 작게 시작해 당기는 만큼 커진다.
+    ring.style.transform = `scale(${0.5 + 0.5 * Math.min(1, d / PULL_TRIGGER)})`;
   };
 
-  const reset = () => { busy = false; ind.classList.remove('spin'); paint(0, true); };
-  const startBusy = () => { busy = true; ring.style.transform = ''; ind.classList.add('spin'); };
+  const reset = () => { busy = false; if (stopBlink) stopBlink(); stopBlink = null; paint(0, true); };
+  const startBusy = () => { busy = true; ring.style.transform = ''; stopBlink = startBlinking(face); };
 
   window.addEventListener('touchstart', (e) => {
     tracking = false; pulling = false;
@@ -100,21 +101,3 @@ export function setupPull({ target, enabled, onRefresh }) {
   }, true);
 }
 
-/** 이 기기가 그 이모지를 색 그림으로 그리는지 본다. 없는 글자는 빈 네모나 검은 글자로 나온다. */
-function emojiSupported(ch) {
-  try {
-    const c = document.createElement('canvas');
-    c.width = c.height = 32;
-    const g = c.getContext('2d', { willReadFrequently: true });
-    if (!g) return false;
-    g.fillStyle = '#000';
-    g.textBaseline = 'top';
-    g.font = '28px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
-    g.fillText(ch, 0, 0);
-    const px = g.getImageData(0, 0, 32, 32).data;
-    for (let i = 0; i < px.length; i += 4) {
-      if (px[i + 3] > 0 && (Math.abs(px[i] - px[i + 1]) > 24 || Math.abs(px[i + 1] - px[i + 2]) > 24)) return true;
-    }
-  } catch (e) { /* 캔버스를 못 쓰면 원으로 */ }
-  return false;
-}
