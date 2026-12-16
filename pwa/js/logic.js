@@ -143,7 +143,7 @@ export function transferUndoKind(tx) {
   return m ? m[1] : 'PAYMENT';
 }
 
-/** 들어온 돈인가: 입금, 또는 입금을 「내 계좌 이동」으로 바꾼 것 (앞에 +를 붙인다). */
+/** 들어온 돈: 입금, 또는 입금을 내 계좌 이동으로 바꾼 것. */
 export function isIncoming(tx) {
   return tx.kind === 'DEPOSIT' || (tx.kind === 'TRANSFER' && transferUndoKind(tx) === 'DEPOSIT');
 }
@@ -194,7 +194,7 @@ export function applyQueue(list, ops, nowIso) {
         if (t.id !== b.id) return t;
         const n = { ...t, _queued: true };
         for (const k of EDITABLE) if (b[k] !== undefined) n[k] = b[k];
-        // 서버처럼 내 계좌 이동으로 바꿀 때 이전 종류를 적어 둔다 (들어온 돈의 + 표시가 바로 맞게).
+        // 서버처럼 이전 종류를 적어 둔다.
         if (n.kind === 'TRANSFER' && t.kind !== 'TRANSFER' && !n.related_id) n.related_id = 'kind:' + t.kind;
         if (n.kind !== 'TRANSFER' && t.kind === 'TRANSFER' && /^kind:/.test(n.related_id || '')) n.related_id = '';
         n.status = statusAfterEdit({ ...n, status: t.status }, b.amount !== undefined);
