@@ -45,6 +45,14 @@ test('주소 형식: 단축어가 여는 #/r/<id>', async () => {
   assert.deepEqual(parseRoute('#/'), { name: 'home' });
   assert.deepEqual(parseRoute('#/r/01KCE3ABCDEFGHJKMNPQRSTVWX'), { name: 'record', id: '01KCE3ABCDEFGHJKMNPQRSTVWX', chain: false });
   assert.deepEqual(parseRoute('#/r/01KCE3ABCDEFGHJKMNPQRSTVWX?chain=1'), { name: 'record', id: '01KCE3ABCDEFGHJKMNPQRSTVWX', chain: true });
+  // 보고 화면에서 연 기록 (FR-R27): 보고 주소만 돌아갈 곳으로 받는다
+  const id = '01KCE3ABCDEFGHJKMNPQRSTVWX';
+  assert.equal(parseRoute(`#/r/${id}?back=${encodeURIComponent('/report/2026-12-14')}`).back, '#/report/2026-12-14');
+  assert.equal(parseRoute(`#/r/${id}?back=%2Freport%2F2026-12-14%2Fin`).back, '#/report/2026-12-14/in');
+  assert.equal(parseRoute(`#/r/${id}?back=/report`).back, '#/report');
+  assert.equal(parseRoute(`#/r/${id}?back=https://evil.example`).back, undefined);
+  assert.equal(parseRoute(`#/r/${id}?back=/settings`).back, undefined);
+  assert.deepEqual(parseRoute('#/report/2026-12-14/in'), { name: 'report', week: '2026-12-14', cat: 'in' });
   assert.deepEqual(parseRoute('#/r/01KCE3ABCDEFGHJKMNPQRSTVWX?push=1'), { name: 'record', id: '01KCE3ABCDEFGHJKMNPQRSTVWX', chain: false, push: true });
   assert.deepEqual(parseRoute('#/r/01KCE3ABCDEFGHJKMNPQRSTVWX?push=2'), { name: 'record', id: '01KCE3ABCDEFGHJKMNPQRSTVWX', chain: false });
   assert.deepEqual(parseRoute('#/new'), { name: 'new' });
@@ -183,10 +191,20 @@ test('쓰기 토큰은 주소에 넣지 않는다', async () => {
   assert.doesNotMatch(src, /[?&]token=/);
 });
 
-test('첫 로드 JS 100KB 이하', async () => {
+test('첫 로드 JS 100KB 이하 (app.js가 처음 불러오는 파일만, 보고 화면은 나중에)', async () => {
   const fs = require('node:fs');
   const dir = path.join(__dirname, '..', 'pwa', 'js');
-  const total = fs.readdirSync(dir).reduce((s, f) => s + fs.statSync(path.join(dir, f)).size, 0);
+  const seen = new Set();
+  const walk = (f) => {
+    if (seen.has(f)) return;
+    seen.add(f);
+    const src = fs.readFileSync(path.join(dir, f), 'utf8');
+    for (const m of src.matchAll(/^import\s[^;]*?from\s+'\.\/([a-z_]+\.js)';/gms)) walk(m[1]);
+  };
+  walk('app.js');
+  assert.ok(seen.has('logic.js') && seen.has('api.js'), [...seen].join());
+  assert.ok(!seen.has('report.js'), '보고 화면은 첫 로드에 넣지 않는다');
+  const total = [...seen].reduce((s, f) => s + fs.statSync(path.join(dir, f)).size, 0);
   assert.ok(total <= 100 * 1024, `${total} bytes`);
 });
 
@@ -365,10 +383,15 @@ test('보고 화면 파일이 서비스 워커 버전과 함께 올라감', () =
   const fs = require('node:fs');
   const root = path.join(__dirname, '..', 'pwa');
   const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-  assert.match(sw, /const VERSION = 'v34';/);
-  const app = fs.readFileSync(path.join(root, 'js', 'app.js'), 'utf8');
-  assert.ok(app.includes("call('report_get'"));
-  assert.ok(!/innerHTML/.test(app), '서버 글자는 textContent로만');
+  assert.match(sw, /const VERSION = 'v35';/);
+  const rep = fs.readFileSync(path.join(root, 'js', 'report.js'), 'utf8');
+  assert.ok(rep.includes("call('report_get'"));
+  assert.ok(sw.includes("'./js/report.js'"), '보고 화면 파일도 오프라인 저장');
+  // pwa/js의 모든 파일이 서비스 워커 목록에 있다
+  for (const f of fs.readdirSync(path.join(root, 'js'))) assert.ok(sw.includes(`'./js/${f}'`), f);
+  for (const f of ['app.js', 'report.js']) {
+    assert.ok(!/innerHTML/.test(fs.readFileSync(path.join(root, 'js', f), 'utf8')), `${f}: 서버 글자는 textContent로만`);
+  }
 });
 
 test('푸시: 서비스 워커가 알림을 띄우고 앱 주소만 연다, 공개키 변환', async () => {

@@ -756,6 +756,7 @@ function actions_() {
     report_categorize: { need: 'report', run: actionReportCategorize_ },
     report_save: { need: 'report', run: actionReportSave_ },
     report_rule: { need: 'report', run: actionReportRule_ },
+    report_settings_set: { need: 'write', run: actionReportSettingsSet_ },
     report_get: { need: 'any', run: actionReportGet_ },
     report_token: { need: 'write', run: actionReportToken_ },
     // 웹 푸시 (70_push.js)
@@ -1097,7 +1098,8 @@ function actionList_(req, ctx) {
     summary: spendSummary_(all, ctx.now(), claudeSettledIds_(safeReports_(ctx.repo))),
     hints: inputHints_(all),
     // 새 앱이 이 서버가 주간 보고, 정산, 내 계좌 이동을 아는지 알아보는 표시. 예전 서버는 이 키가 없다.
-    features: ['report', 'settle', 'transfer'].concat(ctx.vapid ? ['push'] : [])
+    features: ['report', 'settle', 'transfer', 'report_settings'].concat(ctx.vapid ? ['push'] : []),
+    report_settings: readReportSettings_(ctx.repo) // 담뱃값, 내 이름 (FR-R30)
   };
   // 빠른 버튼 목록을 같이 보낸다 (앱을 열 때 요청을 더 하지 않으려고). 못 읽으면 키를 빼서 앱이 가진 사본을 쓰게 한다.
   try { res.quick = readQuick_(ctx.repo); } catch (e) { console.error('quick read: ' + e); }
@@ -1466,8 +1468,10 @@ function computeWeek_(all, startMs, env) {
     if (t.kind === 'PAYMENT' || t.kind === 'REFUND') {
       w.spend += amount;
       w.count += 1;
-      var c = resolveCategory_(t, activeIds, env.merchantCats);
-      byCat[c] = (byCat[c] || 0) + amount;
+      // 담배 섞인 결제는 담배와 나머지로 나눠 센다 (FR-R25).
+      categoryParts_(t, resolveCategory_(t, activeIds, env.merchantCats), env).forEach(function (p) {
+        byCat[p.cat] = (byCat[p.cat] || 0) + p.amount;
+      });
     } else if (t.kind === 'DEPOSIT') {
       w.income += amount;
       if (isUserSettled_(t)) w.settled_user += amount;
@@ -1490,7 +1494,11 @@ function reportEnv_(repo, reportsOverride) {
   var reports = reportsOverride || safeReports_(repo);
   var merchantCats = {};
   try { merchantCats = readMerchantCats_(repo); } catch (e) { merchantCats = {}; }
-  return { cats: cats, activeIds: activeIds, reports: reports, claudeIds: claudeSettledIds_(reports), merchantCats: merchantCats };
+  var rs = readReportSettings_(repo);
+  return {
+    cats: cats, activeIds: activeIds, reports: reports, claudeIds: claudeSettledIds_(reports), merchantCats: merchantCats,
+    tobaccoPrice: rs.tobacco_price, ownerName: rs.owner_name
+  };
 }
 
 function liveTransactions_(repo) {
@@ -1557,6 +1565,13 @@ function actionReportData_(req, ctx) {
       text: prevReport.text, check_items: parseJsonList_(prevReport.check_items), settlements: parseJsonList_(prevReport.settlements)
     } : null,
     report_source: curReport ? reportSource_(curReport) : null,
+    // FR-R25: 이유에 「담배」가 있는 결제는 이 금액 × 갑 수를 담배로 따로 센다 (서버가 계산하니 카테고리는 하나만 정하면 된다).
+    tobacco_price: env.tobaccoPrice,
+    // FR-R27: 앱이 보여 주는 확인 목록 (이유 없음, 담뱃값보다 적음, 남에게 간 이동)
+    check_list: reportCheckList_(all.filter(function (t) {
+      var at = Date.parse(t.occurred_at);
+      return !isNaN(at) && at >= startMs && at < endMs;
+    }), env),
     transactions: rows
   };
 }
@@ -1755,14 +1770,21 @@ function actionReportGet_(req, ctx) {
   var rep = findReport_(env.reports, detail.week);
   detail.report = rep ? { text: rep.text, check_items: parseJsonList_(rep.check_items), generated_at: rep.generated_at, source: reportSource_(rep) } : null;
   var endMs = startMs + 7 * DAY_MS_;
-  detail.transactions = all.filter(function (t) {
+  var weekTxs = all.filter(function (t) {
     var at = Date.parse(t.occurred_at);
     return !isNaN(at) && at >= startMs && at < endMs && t.kind !== 'TOPUP';
-  }).sort(byOccurredDesc_).map(function (t) {
+  }).sort(byOccurredDesc_);
+  detail.transactions = weekTxs.map(function (t) {
     var extra = {};
-    if (t.kind === 'PAYMENT' || t.kind === 'REFUND') extra.cat = resolveCategory_(t, env.activeIds, env.merchantCats);
+    if (t.kind === 'PAYMENT' || t.kind === 'REFUND') {
+      extra.cat = resolveCategory_(t, env.activeIds, env.merchantCats);
+      var parts = categoryParts_(t, extra.cat, env);
+      if (parts.length > 1) extra.split = parts; // FR-R25: 막대 목록에 나눈 금액으로 각각 나온다
+      else if (parts[0].cat !== extra.cat) extra.cat = parts[0].cat;
+    }
     return reportTx_(t, extra);
   });
+  detail.check_list = reportCheckList_(weekTxs, env); // FR-R27
   return { ok: true, categories: env.cats, weeks: weeks, detail: detail };
 }
 
@@ -1781,15 +1803,127 @@ function actionReportToken_(req, ctx) {
   return { ok: true, token: t, created: true };
 }
 
+// ===== 62_report_checks.js =====
+
+/**
+ * 첫 보고 뒤 고친 것 (2026-12-16 사용자 결정, FR-R25~R30).
+ *
+ * FR-R25 담배 섞인 결제: 이유에 「담배」가 있으면 담뱃값 × 갑 수를 담배로, 나머지를 그 기록의 카테고리로 센다
+ *   (그 카테고리가 담배나 미분류면 편의점). 기록 칸은 하나 그대로 두고 보고를 계산할 때만 나눈다.
+ *   결제가 담뱃값과 같으면 전부 담배, 적으면 나누지 않고 확인 목록에 올린다.
+ * FR-R26 내 계좌 이동: 이유가 비어도 넘어간다. 나간 이동인데 받는 사람이 설정의 「내 이름」과 다르면 확인 목록에 올린다.
+ * FR-R27 확인 목록: 이유가 없는 결제(이유가 필요 없는 쿠팡, 구독은 빠짐) + 위 두 가지. 앱 보고 화면에 한 줄씩.
+ * FR-R30 보고 설정: settings 탭 tobacco_price, owner_name. 담뱃값은 코드에 박지 않는다 (없으면 기본값).
+ */
+
+var TOBACCO_PRICE_DEFAULT_ = 4800;
+var TOBACCO_PRICE_MAX_ = 100000;
+var OWNER_NAME_MAX_ = 40;
+var CHECK_LIST_MAX_ = 50;
+var PACK_WORDS_ = { '한': 1, '두': 2, '세': 3, '네': 4, '다섯': 5 };
+
+/** 보고 설정. 줄이 없거나 깨졌으면 기본값. */
+function readReportSettings_(repo) {
+  var out = { tobacco_price: TOBACCO_PRICE_DEFAULT_, owner_name: '' };
+  try {
+    var p = repo.getSetting('tobacco_price');
+    var n = p ? Number(String(p.value).replace(/,/g, '')) : NaN;
+    if (Number.isInteger(n) && n > 0 && n <= TOBACCO_PRICE_MAX_) out.tobacco_price = n;
+    var o = repo.getSetting('owner_name');
+    if (o && typeof o.value === 'string') out.owner_name = o.value.trim().slice(0, OWNER_NAME_MAX_);
+  } catch (e) { console.error('report settings read: ' + e); }
+  return out;
+}
+
+/** 이유에서 담배 갑 수. 「담배」가 없으면 0. 「담배 2갑」, 「담배2」, 「담배 두 갑」. 그냥 「담배」는 1. */
+function tobaccoPacks_(reason) {
+  var s = String(reason || '');
+  if (s.indexOf('담배') < 0) return 0;
+  var m = /담배\s*(\d{1,2})/.exec(s);
+  if (m && Number(m[1]) > 0) return Number(m[1]);
+  m = /담배\s*(한|두|세|네|다섯)\s*갑/.exec(s);
+  if (m) return PACK_WORDS_[m[1]];
+  return 1;
+}
+
+/**
+ * 소비 기록 한 건을 카테고리별 금액으로. [{ cat, amount }] 한두 개.
+ * cat은 resolveCategory_가 고른 카테고리. env.tobaccoPrice, env.activeIds.
+ */
+function categoryParts_(t, cat, env) {
+  var amount = Number(t.amount) || 0;
+  var tb = tobaccoPart_(t, env);
+  if (!tb || amount < tb) return [{ cat: cat, amount: amount }];
+  if (amount === tb) return [{ cat: 'tobacco', amount: amount }];
+  var rest = cat === 'tobacco' || cat === NONE_CAT_ ? 'cvs' : cat;
+  return [{ cat: 'tobacco', amount: tb }, { cat: rest, amount: amount - tb }];
+}
+
+/** 나눌 담배 금액. 나눌 수 없는 기록이면 0. */
+function tobaccoPart_(t, env) {
+  if (t.kind !== 'PAYMENT' || !env.activeIds.tobacco || !env.activeIds.cvs) return 0;
+  var packs = tobaccoPacks_(t.reason);
+  return packs ? packs * (env.tobaccoPrice || TOBACCO_PRICE_DEFAULT_) : 0;
+}
+
+/** 받는 사람이 내 이름인지. 이름을 안 적었으면 true (확인하지 않는다). 쉼표로 여러 이름. */
+function isOwnName_(who, ownerName) {
+  var names = String(ownerName || '').split(',').map(function (x) { return x.replace(/\s+/g, ''); }).filter(Boolean);
+  if (!names.length) return true;
+  var w = String(who || '').replace(/\s+/g, '');
+  if (!w) return true;
+  return names.some(function (n) { return w === n || w.indexOf(n) >= 0 || (w.length >= 2 && n.indexOf(w) >= 0); });
+}
+
+/**
+ * 그 주의 확인 목록 (시각 순). why: reason(이유 없음) | tobacco(담뱃값보다 적음) | transfer(남에게 간 이동).
+ * weekTxs는 그 주 기록 (지운 것 제외).
+ */
+function reportCheckList_(weekTxs, env) {
+  var out = [];
+  weekTxs.forEach(function (t) {
+    var why = '';
+    var empty = !String(t.reason || '').trim();
+    if (t.kind === 'PAYMENT' && empty && t.status !== 'DONE') why = 'reason';
+    else if (t.kind === 'PAYMENT' && tobaccoPart_(t, env) > (Number(t.amount) || 0)) why = 'tobacco';
+    else if (t.kind === 'TRANSFER' && empty && transferOut_(t) && !isOwnName_(t.merchant, env.ownerName)) why = 'transfer';
+    if (why) out.push({ id: t.id, occurred_at: t.occurred_at, amount: t.amount, merchant: t.merchant, why: why });
+  });
+  out.sort(function (a, b) { return Date.parse(a.occurred_at) - Date.parse(b.occurred_at); });
+  return out.slice(0, CHECK_LIST_MAX_);
+}
+
+/** 나간 내 계좌 이동 (들어온 돈을 이동으로 바꾼 것은 아님). 서버가 related_id에 'kind:DEPOSIT'처럼 원래 종류를 적어 둔다. */
+function transferOut_(t) {
+  return String(t.related_id || '') !== 'kind:DEPOSIT';
+}
+
+/**
+ * report_settings_set (쓰기 토큰): { tobacco_price?: 정수 1~100000, owner_name?: 글자 (빈 글자는 지움) }
+ * -> { ok, report_settings }
+ */
+function actionReportSettingsSet_(req, ctx) {
+  var stamp = kstIso_(ctx.now(), true);
+  var has = function (k) { return req[k] !== undefined; };
+  if (!has('tobacco_price') && !has('owner_name')) return fail_('bad_request');
+  if (has('tobacco_price')) {
+    var n = req.tobacco_price;
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > TOBACCO_PRICE_MAX_) return fail_('bad_tobacco_price');
+  }
+  if (has('owner_name') && (typeof req.owner_name !== 'string' || req.owner_name.trim().length > OWNER_NAME_MAX_)) return fail_('bad_owner_name');
+  if (has('tobacco_price')) ctx.repo.putSetting({ key: 'tobacco_price', value: String(req.tobacco_price), updated_at: stamp });
+  if (has('owner_name')) ctx.repo.putSetting({ key: 'owner_name', value: req.owner_name.trim(), updated_at: stamp });
+  return { ok: true, report_settings: readReportSettings_(ctx.repo) };
+}
+
 // ===== 65_report_rule.js =====
 
 /**
  * 서버 규칙 보고 (FR-R21, 12월 16일 결정).
  *
- * 주간 보고는 세 곳이 차례로 맡는다. 서로 실패를 바로 알릴 수 없어서 시간으로 나눈다.
+ * 주간 보고는 두 곳이 차례로 맡는다 (클라우드 루틴은 12월 16일 껐다). 서로 실패를 바로 알릴 수 없어서 시간으로 나눈다.
  *   21:00 집 PC 예약 작업: Claude Code로 카테고리, 확인할 것, 정산을 정해 report_save(source=pc).
  *         Claude Code만 실패하면 그 자리에서 report_rule을 부른다.
- *   21:10 클라우드 루틴: 보고가 이미 있으면 아무것도 하지 않는다.
  *   21:20부터 이 서버: 그 주 보고가 아직 없으면 규칙으로 카테고리를 채우고 숫자 보고를 쓴다.
  * 집 PC가 꺼져 있었으면 켜진 뒤 Claude Code 보고로 덮어쓴다 (FR-R23). 그때 규칙이 틀린 가게는
  * report_categorize가 가게 기억에 넣는다 (FR-R24).
@@ -1865,11 +1999,13 @@ function ruleReportText_(w, prev) {
 }
 
 /** 규칙 보고의 「확인할 것」. */
-function ruleCheckItems_(weekTxs, unknown) {
+var RULE_WHY_TEXT_ = { reason: ': 이유가 비었습니다', tobacco: ': 담뱃값보다 적어 나누지 않았습니다', transfer: ' 이동: 받는 사람이 내 이름이 아닙니다' };
+
+function ruleCheckItems_(weekTxs, unknown, env) {
   var items = [];
-  var noReason = weekTxs.filter(function (t) { return t.kind === 'PAYMENT' && !String(t.reason || '').trim() && t.status !== 'DONE'; });
-  noReason.slice(0, RULE_CHECK_LIST_MAX_).forEach(function (t) { items.push(shortTxLabel_(t) + ': 이유가 비었습니다'); });
-  if (noReason.length > RULE_CHECK_LIST_MAX_) items.push('이유가 빈 결제가 ' + (noReason.length - RULE_CHECK_LIST_MAX_) + '건 더 있습니다');
+  var list = reportCheckList_(weekTxs, env);
+  list.slice(0, RULE_CHECK_LIST_MAX_).forEach(function (t) { items.push(shortTxLabel_(t) + RULE_WHY_TEXT_[t.why]); });
+  if (list.length > RULE_CHECK_LIST_MAX_) items.push('확인할 기록이 ' + (list.length - RULE_CHECK_LIST_MAX_) + '건 더 있습니다');
   unknown.slice(0, RULE_CHECK_LIST_MAX_).forEach(function (t) { items.push(shortTxLabel_(t) + ': 카테고리를 정하지 못했습니다'); });
   if (unknown.length > RULE_CHECK_LIST_MAX_) items.push('카테고리를 못 정한 결제가 ' + (unknown.length - RULE_CHECK_LIST_MAX_) + '건 더 있습니다');
   var deposits = weekTxs.filter(function (t) { return t.kind === 'DEPOSIT' && !isUserSettled_(t); });
@@ -1906,7 +2042,7 @@ function planRuleReport_(ctx, startMs, env) {
   var prev = computeWeek_(filled, startMs - 7 * DAY_MS_, env);
   return {
     picks: picks, unknown: unknown, weekTxs: weekTxs, week: w,
-    text: ruleReportText_(w, prev), checks: ruleCheckItems_(weekTxs, unknown)
+    text: ruleReportText_(w, prev), checks: ruleCheckItems_(weekTxs, unknown, env)
   };
 }
 

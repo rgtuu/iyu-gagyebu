@@ -151,7 +151,7 @@ test('정산: 사용자가 누르면 입금 카테고리 칸에 「정산」, �
   // list는 입금 줄의 정산을 이유 힌트에 넣지 않는다
   const l = env.post({ token: w, action: 'list' });
   assert.equal(l.hints.reasons.includes('고기 나눈 거'), false);
-  assert.deepEqual(l.features, ['report', 'settle', 'transfer']);
+  assert.deepEqual(l.features, ['report', 'settle', 'transfer', 'report_settings']);
 });
 
 test('홈 합계: 오늘과 이번 주는 사용자 정산만, 이번 달은 Claude 정산도 뺌. 입금과 이동은 소비가 아님', () => {

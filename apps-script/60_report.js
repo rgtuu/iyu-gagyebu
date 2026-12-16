@@ -217,8 +217,10 @@ function computeWeek_(all, startMs, env) {
     if (t.kind === 'PAYMENT' || t.kind === 'REFUND') {
       w.spend += amount;
       w.count += 1;
-      var c = resolveCategory_(t, activeIds, env.merchantCats);
-      byCat[c] = (byCat[c] || 0) + amount;
+      // 담배 섞인 결제는 담배와 나머지로 나눠 센다 (FR-R25).
+      categoryParts_(t, resolveCategory_(t, activeIds, env.merchantCats), env).forEach(function (p) {
+        byCat[p.cat] = (byCat[p.cat] || 0) + p.amount;
+      });
     } else if (t.kind === 'DEPOSIT') {
       w.income += amount;
       if (isUserSettled_(t)) w.settled_user += amount;
@@ -241,7 +243,11 @@ function reportEnv_(repo, reportsOverride) {
   var reports = reportsOverride || safeReports_(repo);
   var merchantCats = {};
   try { merchantCats = readMerchantCats_(repo); } catch (e) { merchantCats = {}; }
-  return { cats: cats, activeIds: activeIds, reports: reports, claudeIds: claudeSettledIds_(reports), merchantCats: merchantCats };
+  var rs = readReportSettings_(repo);
+  return {
+    cats: cats, activeIds: activeIds, reports: reports, claudeIds: claudeSettledIds_(reports), merchantCats: merchantCats,
+    tobaccoPrice: rs.tobacco_price, ownerName: rs.owner_name
+  };
 }
 
 function liveTransactions_(repo) {
@@ -308,6 +314,13 @@ function actionReportData_(req, ctx) {
       text: prevReport.text, check_items: parseJsonList_(prevReport.check_items), settlements: parseJsonList_(prevReport.settlements)
     } : null,
     report_source: curReport ? reportSource_(curReport) : null,
+    // FR-R25: 이유에 「담배」가 있는 결제는 이 금액 × 갑 수를 담배로 따로 센다 (서버가 계산하니 카테고리는 하나만 정하면 된다).
+    tobacco_price: env.tobaccoPrice,
+    // FR-R27: 앱이 보여 주는 확인 목록 (이유 없음, 담뱃값보다 적음, 남에게 간 이동)
+    check_list: reportCheckList_(all.filter(function (t) {
+      var at = Date.parse(t.occurred_at);
+      return !isNaN(at) && at >= startMs && at < endMs;
+    }), env),
     transactions: rows
   };
 }
@@ -506,14 +519,21 @@ function actionReportGet_(req, ctx) {
   var rep = findReport_(env.reports, detail.week);
   detail.report = rep ? { text: rep.text, check_items: parseJsonList_(rep.check_items), generated_at: rep.generated_at, source: reportSource_(rep) } : null;
   var endMs = startMs + 7 * DAY_MS_;
-  detail.transactions = all.filter(function (t) {
+  var weekTxs = all.filter(function (t) {
     var at = Date.parse(t.occurred_at);
     return !isNaN(at) && at >= startMs && at < endMs && t.kind !== 'TOPUP';
-  }).sort(byOccurredDesc_).map(function (t) {
+  }).sort(byOccurredDesc_);
+  detail.transactions = weekTxs.map(function (t) {
     var extra = {};
-    if (t.kind === 'PAYMENT' || t.kind === 'REFUND') extra.cat = resolveCategory_(t, env.activeIds, env.merchantCats);
+    if (t.kind === 'PAYMENT' || t.kind === 'REFUND') {
+      extra.cat = resolveCategory_(t, env.activeIds, env.merchantCats);
+      var parts = categoryParts_(t, extra.cat, env);
+      if (parts.length > 1) extra.split = parts; // FR-R25: 막대 목록에 나눈 금액으로 각각 나온다
+      else if (parts[0].cat !== extra.cat) extra.cat = parts[0].cat;
+    }
     return reportTx_(t, extra);
   });
+  detail.check_list = reportCheckList_(weekTxs, env); // FR-R27
   return { ok: true, categories: env.cats, weeks: weeks, detail: detail };
 }
 

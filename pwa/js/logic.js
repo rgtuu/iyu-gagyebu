@@ -258,6 +258,9 @@ export function parseRoute(hash) {
     const r = { name: 'record', id: m[1], chain: q.get('chain') === '1' };
     // 결제 푸시를 눌러 연 화면: 가맹점, 금액, 이유 칸만 (FR-I13)
     if (q.get('push') === '1') r.push = true;
+    // 보고 화면에서 연 기록: 저장하거나 뒤로 가면 그 보고 화면으로 (FR-R27). 보고 주소만 받는다.
+    const back = q.get('back') || '';
+    if (/^\/report(\/\d{4}-\d{2}-\d{2}(\/[a-z_]{1,20})?)?$/.test(back)) r.back = '#' + back;
     return r;
   }
   if (path === '/new') return { name: 'new' };

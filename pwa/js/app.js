@@ -6,7 +6,7 @@ import {
   SOURCE_LABEL, QUICK_ICONS, QUICK_MAX, QUICK_REASON_MAX, quickIcon, normalizeQuick, moveItem, sameQuick, quickSyncPlan,
   RETRY_CODES, needsAmountCheck, needsAmount, isTopupCandidate,
   applyQueue, nextPendingId, parseRoute, flushQueue, newClientId,
-  SETTLE, isSettled, serverHas, transferUndoKind, isIncoming, shortDay, weekLabel, barPercents, reportSourceLabel,
+  SETTLE, isSettled, serverHas, transferUndoKind, isIncoming,
 } from './logic.js';
 import { call, getConfig, setConfig, isConfigured } from './api.js';
 import { pushSupported, isStandalone, syncSwConfig, pushState, fetchPushKey, enablePush, disablePush, testPush, takePendingOpen } from './push.js';
@@ -219,6 +219,7 @@ async function loadList() {
     const r = await call('list');
     state.list = r;
     state.listError = null;
+    if (Array.isArray(r.features)) try { localStorage.setItem(KEY_FEATURES, JSON.stringify(r.features)); } catch (e) { /* 다음에 */ }
     applyServerQuick(r.quick);
   } catch (e) {
     state.listError = e.code || 'network';
@@ -266,8 +267,8 @@ function topbar(title, left, right) {
   return h('header', { class: 'topbar' }, left || h('span', { class: 'tb-side' }), h('h1', { text: title }), right || h('span', { class: 'tb-side' }));
 }
 
-function backBtn(label = '‹ 홈') {
-  return h('button', { class: 'tb-side link', onclick: () => go('#/') }, label);
+function backBtn(label = '‹ 홈', to = '#/') {
+  return h('button', { class: 'tb-side link', onclick: () => go(to) }, label);
 }
 
 function queueBadge() {
@@ -291,7 +292,25 @@ function chartIcon() {
   return svg;
 }
 
-const hasReport = () => serverHas(state.list, 'report');
+// 서버가 아는 기능. 목록을 받기 전(기록 화면으로 바로 연 때)에는 마지막으로 받은 것을 쓴다 (FR-R29).
+const KEY_FEATURES = 'gb.features';
+function has(feature) {
+  if (state.list) return serverHas(state.list, feature);
+  try { return serverHas({ features: JSON.parse(localStorage.getItem(KEY_FEATURES) || '[]') }, feature); } catch (e) { return false; }
+}
+const hasReport = () => has('report');
+
+/** 보고 화면 코드 (pwa/js/report.js). 처음 쓸 때 받는다. */
+let reportMod = null;
+function reportModule() {
+  if (!reportMod) {
+    reportMod = import('./report.js').then((m) => {
+      m.setup({ state, app, h, go, topbar, backBtn, queueBadge, catName, activeCats, enqueue, toast, txAvatar, setupNeeded, has, parseRoute });
+      return m;
+    }).catch((e) => { reportMod = null; throw e; });
+  }
+  return reportMod;
+}
 
 // 홈 위쪽: 왼쪽에 아이콘과 같은 파란 원화 기호, 오른쪽에 보고 그래프와 설정 톱니바퀴.
 function homeBar() {
@@ -546,7 +565,7 @@ function recordForm(tx, route) {
 
   // 입금: 「정산」 켜고 끄기 (12-15 결정).
   // 목록에는 정산 표시가 없다. 이유는 보고 때 단서.
-  if (!isNew && t.kind === 'DEPOSIT' && serverHas(state.list, 'settle')) {
+  if (!isNew && t.kind === 'DEPOSIT' && has('settle')) {
     const on = isSettled(t);
     form.append(h('button', {
       type: 'button', class: 'btn settle' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false',
@@ -563,7 +582,7 @@ function recordForm(tx, route) {
   form.append(h('div', { class: 'actions sticky one' }, h('button', { type: 'submit', class: 'btn primary' }, '저장')));
 
   // 내 계좌 이동(TRANSFER)은 합계에서 뺀다. 은행 문자로는 몰라 사람이 표시.
-  if (!isNew && t.kind !== 'TOPUP' && serverHas(state.list, 'transfer')) {
+  if (!isNew && t.kind !== 'TOPUP' && has('transfer')) {
     const moved = t.kind === 'TRANSFER';
     form.append(h('button', {
       type: 'button', class: 'btn ghost',
@@ -625,7 +644,7 @@ function recordForm(tx, route) {
   const title = isNew ? '직접 입력' : '기록';
   // 이어서 적는 중에는 오른쪽 위 「다음」으로 이 건을 건너뛴다.
   const right = route.chain && !isNew ? h('button', { class: 'tb-side link', onclick: () => leave(route, t.id) }, '다음 ›') : null;
-  const page = h('main', { class: 'page' }, topbar(title, backBtn(route.chain ? '‹ 그만' : '‹ 홈'), right), form);
+  const page = h('main', { class: 'page' }, topbar(title, route.back ? backBtn('‹ 보고', route.back) : backBtn(route.chain ? '‹ 그만' : '‹ 홈'), right), form);
 
   // 포커스 (R-UI-02, R-UI-07, R-UI-09). iOS가 키보드를 막으면 입력란을 한 번 탭하면 된다.
   requestAnimationFrame(() => {
@@ -651,7 +670,8 @@ function saved(route, id) {
   const next = nextPendingId(v, id);
   app.append(h('div', { class: 'saved', role: 'status' }, h('span', { class: 'check', text: '✓' }), h('span', { text: '저장했어요' })));
   setTimeout(() => {
-    if (route.chain && next) go(`#/r/${next}?chain=1`);
+    if (route.back) go(route.back); // 보고 화면에서 왔으면 그리로 (FR-R27)
+    else if (route.chain && next) go(`#/r/${next}?chain=1`);
     else {
       go('#/');
       if (next) toast(`이유 비어 있음 ${v.pending.length}건`, { label: '다음 미입력 건', run: () => go(`#/r/${next}?chain=1`) });
@@ -660,6 +680,7 @@ function saved(route, id) {
 }
 
 function leave(route, id) {
+  if (route.back) return go(route.back);
   const next = route.chain ? nextAfter(id) : null;
   go(next ? `#/r/${next}?chain=1` : '#/');
 }
@@ -671,151 +692,6 @@ function nextAfter(id) {
   const asc = [...v.pending].filter((t) => !String(t.id).startsWith('local:')).sort((a, b) => Date.parse(a.occurred_at) - Date.parse(b.occurred_at));
   const i = asc.findIndex((t) => t.id === id);
   return i >= 0 && asc[i + 1] ? asc[i + 1].id : (i < 0 ? nextPendingId(v, id) : null);
-}
-
-/* ---------- S4 주간 보고 (FR-R01~R20) ---------- */
-// 합계는 서버가 기록에서 계산한다. Claude 보고 글이 없는 주도 숫자와 막대는 보인다.
-
-async function loadReport(week) {
-  const key = week || 'now';
-  if (state.report && state.report.key === key) return state.report.data;
-  const r = await call('report_get', week ? { weeks: 5, week } : { weeks: 5 });
-  if (Array.isArray(r.categories) && r.categories.length) {
-    // 보고 화면의 카테고리 이름을 이 기기 사본에도 반영한다 (숨긴 옛 카테고리 이름은 그대로 둔다).
-    const known = new Map(state.cats.map((c) => [c.id, c]));
-    r.categories.forEach((c, i) => known.set(c.id, { ...known.get(c.id), id: c.id, name: c.name, order: i + 1, hidden: false }));
-    state.cats = [...known.values()];
-  }
-  state.report = { key, data: r };
-  return r;
-}
-
-async function renderReport(route) {
-  if (!isConfigured()) return setupNeeded();
-  const title = route.cat ? catName(route.cat) || '카테고리' : '주간 보고';
-  const shell = (...kids) => h('main', { class: 'page' }, topbar(title, route.cat
-    ? h('button', { class: 'tb-side link', onclick: () => go(`#/report/${route.week}`) }, '‹ 보고')
-    : backBtn()), ...kids);
-  let data = state.report && state.report.key === (route.week || 'now') ? state.report.data : null;
-  if (!data) {
-    app.replaceChildren(shell(h('p', { class: 'muted center', text: '불러오는 중…' })));
-    try {
-      data = await loadReport(route.week);
-    } catch (e) {
-      const code = e.code || 'network';
-      return shell(h('p', { class: 'muted center', text: code === 'unknown_action' ? '서버를 새 버전으로 올리면 보여요' : `불러오지 못했어요 (${code})` }));
-    }
-    const now = parseRoute(location.hash);
-    if (now.name !== 'report' || now.week !== route.week || now.cat !== route.cat) return null;
-  }
-  return route.cat ? reportCategory(data, route, shell) : reportMain(data, shell);
-}
-
-function reportMain(data, shell) {
-  const d = data.detail;
-  // 최근 5주: 세로 막대. 고른 주는 진한 파랑. 누르면 그 주로 바뀐다.
-  const heights = barPercents(data.weeks.map((w) => w.total));
-  const weeks = h('div', { class: 'wbars' }, ...data.weeks.map((w, i) => h('button', {
-    class: 'wbar' + (w.week === d.week ? ' sel' : ''), 'aria-label': `${weekLabel(w)} ${won(w.total)}`,
-    onclick: () => go(i === data.weeks.length - 1 ? '#/report' : `#/report/${w.week}`),
-  },
-  h('span', { class: 'wbar-v', text: manWon(w.total) }),
-  h('span', { class: 'wbar-track' }, (() => { const f = h('span', { class: 'wbar-fill' }); f.style.height = heights[i] + '%'; return f; })()),
-  h('span', { class: 'wbar-l', text: shortDay(w.week) }))));
-
-  // 고른 주: 합계와 카테고리 가로 막대. 가장 큰 카테고리만 진한 색.
-  const cats = d.by_category.filter((c) => c.amount !== 0);
-  const widths = barPercents(cats.map((c) => c.amount));
-  const top = cats.length && cats[0].amount > 0 ? cats[0].id : null;
-  const bars = h('ul', { class: 'cbars' }, ...cats.map((c, i) => {
-    const fill = h('span', { class: 'cbar-fill' });
-    fill.style.width = widths[i] + '%';
-    return h('li', null, h('button', {
-      class: 'cbar' + (c.id === top ? ' top' : '') + (c.id === 'none' ? ' none' : ''),
-      onclick: () => go(`#/report/${d.week}/${c.id}`),
-    },
-    h('span', { class: 'cbar-head' }, h('span', { class: 'cbar-name', text: c.name }), h('span', { class: 'cbar-amt', text: won(c.amount) })),
-    h('span', { class: 'cbar-track' }, fill)));
-  }));
-  // 들어온 돈과 정산은 금액 글자만 입금처럼 파랑 (사용자 결정 2026-12-16).
-  const extra = [];
-  if (d.settled) extra.push(['정산 ', `-${won(d.settled)}`]);
-  if (d.income) extra.push(['들어온 돈 ', `+${won(d.income)}`]);
-
-  const week = h('section', { class: 'box rp-week' },
-    h('p', { class: 'rp-range', text: weekLabel(d) }),
-    h('p', { class: 'rp-total', text: won(d.total) }),
-    extra.length ? h('p', { class: 'rp-extra' }, ...extra.flatMap(([label, amt], i) => [
-      i ? '   ' : '', label, h('span', { class: 'dep', text: amt })]).filter((x) => x !== '')) : null,
-    cats.length ? bars : h('p', { class: 'muted', text: '이 주에는 쓴 돈이 없어요' }));
-
-  const kids = [h('section', { class: 'box rp-weeks' }, h('h2', { class: 'sec', text: '최근 5주' }), weeks), week];
-  if (d.report) {
-    const rp = h('section', { class: 'box rp-text' }, h('h2', { class: 'sec', text: '보고' }), h('p', { class: 'rp-body', text: d.report.text || '' }));
-    const by = reportSourceLabel(d.report.source);
-    if (by) rp.append(h('p', { class: 'rp-by', text: '쓴 곳: ' + by }));
-    if (d.report.check_items && d.report.check_items.length) {
-      rp.append(h('h3', { class: 'rp-sub', text: '확인할 것' }), h('ul', { class: 'rp-checks' }, ...d.report.check_items.map((x) => h('li', { text: x }))));
-    }
-    kids.push(rp);
-  }
-  const qb = queueBadge();
-  if (qb) kids.unshift(qb);
-  return shell(...kids);
-}
-
-/** 「19.5만」처럼 짧게. 만 원 밑은 그대로. */
-function manWon(n) {
-  const v = Number(n) || 0;
-  if (Math.abs(v) < 10000) return v ? String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ',') : '0';
-  const m = Math.round(v / 1000) / 10;
-  return (Number.isInteger(m) ? String(m) : m.toFixed(1)) + '만';
-}
-
-/** 카테고리 하나의 기록 목록. 줄을 누르면 카테고리를 고르고, 그 가게를 기억한다. */
-function reportCategory(data, route, shell) {
-  const rows = data.detail.transactions.filter((t) => t.cat === route.cat);
-  const now = Date.now();
-  const list = h('ul', { class: 'txlist' }, ...rows.map((t) => h('li', null, h('button', {
-    class: 'tx', onclick: () => categorySheet(t),
-  },
-  txAvatar(t),
-  h('span', { class: 'tx-main' },
-    h('span', { class: 'r' + (t.reason || memoText(t.memo) ? '' : ' none'), text: t.reason || memoText(t.memo) || t.merchant || '' }),
-    h('span', { class: 'sub', text: t.merchant || SOURCE_LABEL[t.source] || '' })),
-  h('span', { class: 'tx-side' },
-    h('span', { class: 'amt' + (t.kind === 'REFUND' ? ' plus' : ''), text: won(Math.abs(t.amount)) }),
-    h('span', { class: 'sub', text: timeLabel(t.occurred_at, now) }))))));
-  if (!rows.length) list.append(h('li', { class: 'muted center pad', text: '기록이 없어요' }));
-  const qb = queueBadge();
-  return shell(qb, h('section', { class: 'list-card' }, list));
-}
-
-/** 아래에서 올라오는 카테고리 고르기 판. 고르면 그 기록을 바꾸고 같은 가게를 기억한다. */
-function categorySheet(t) {
-  let wrap;
-  const close = () => {
-    wrap.classList.add('closing');
-    wrap.classList.remove('open');
-    document.documentElement.classList.remove('sheet-open');
-    setTimeout(() => wrap.remove(), 250);
-  };
-  const pick = async (id) => {
-    close();
-    await enqueue('update', { id: t.id, category_id: id, remember_merchant: true });
-    toast(t.merchant ? `${t.merchant}: 앞으로 ${catName(id)}` : catName(id));
-  };
-  const chips = h('div', { class: 'cat-chips' }, ...activeCats().map((c) => h('button', {
-    type: 'button', class: 'cat-chip' + (c.id === t.cat ? ' on' : ''), onclick: () => pick(c.id),
-  }, c.name)));
-  const sheet = h('div', { class: 'sheet', role: 'dialog', 'aria-label': '카테고리' },
-    h('div', { class: 'grab', 'aria-hidden': 'true' }),
-    h('p', { class: 'cs-title', text: [t.merchant, won(Math.abs(t.amount))].filter(Boolean).join('  ') }),
-    chips);
-  wrap = h('div', { class: 'sheet-wrap' }, h('div', { class: 'sheet-bg', onclick: close }), sheet);
-  document.body.append(wrap);
-  document.documentElement.classList.add('sheet-open');
-  requestAnimationFrame(() => requestAnimationFrame(() => { if (!wrap.classList.contains('closing')) wrap.classList.add('open'); }));
 }
 
 /* ---------- S3 설정 ---------- */
@@ -853,7 +729,7 @@ function renderSettings() {
       result),
     quickBox(),
     notifyBox(),
-    reportTokenBox(),
+    reportHolder(),
     h('section', { class: 'box' },
       h('h2', { class: 'sec', text: '단축어가 여는 주소' }),
       h('code', { class: 'code', text: `${host}#/r/<id>` })),
@@ -864,33 +740,11 @@ function renderSettings() {
       h('button', { class: 'btn', onclick: () => { flush(); toast('보내는 중이에요'); } }, '지금 보내기')));
 }
 
-/**
- * 설정 > 보고 토큰: 일요일 보고 예약 작업이 쓰는 토큰을 만들어 복사한다 (보고만 할 수 있는 토큰).
- * 값은 화면에 보이지 않는다. 예전 서버면 이 칸을 숨긴다.
- */
-function reportTokenBox() {
-  if (!isConfigured() || !hasReport()) return null;
-  const msg = h('p', { class: 'hint', 'aria-live': 'polite' });
-  // iOS Safari는 요청을 기다린 뒤의 복사를 막는다. 그래서 누른 순간 ClipboardItem에 「곧 올 글자」를 넘긴다.
-  const copy = async () => {
-    msg.textContent = '만드는 중…';
-    const fetchToken = () => call('report_token', {}, 10000).then((r) => r.token);
-    try {
-      if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
-        const blob = fetchToken().then((t) => new Blob([t], { type: 'text/plain' }));
-        await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
-      } else {
-        await navigator.clipboard.writeText(await fetchToken());
-      }
-      msg.textContent = '복사했어요';
-    } catch (e) {
-      msg.textContent = `복사하지 못했어요 (${e.code || 'clipboard'})`;
-    }
-  };
-  return h('section', { class: 'box' },
-    h('h2', { class: 'sec', text: '보고 토큰' }),
-    h('div', { class: 'actions one' }, h('button', { class: 'btn', onclick: copy }, '복사')),
-    msg);
+/** 설정의 보고 칸(보고 설정, 보고 토큰)은 보고 코드와 함께 나중에 받는다. */
+function reportHolder() {
+  const box = h('div');
+  reportModule().then((m) => box.replaceChildren(...m.settingsBoxes())).catch(() => {});
+  return box;
 }
 
 /**
@@ -898,7 +752,7 @@ function reportTokenBox() {
  * iPhone은 홈 화면에 추가한 앱에서만 켤 수 있다.
  */
 function notifyBox() {
-  if (!isConfigured() || !serverHas(state.list, 'push')) return null;
+  if (!isConfigured() || !has('push')) return null;
   const box = h('section', { class: 'box' }, h('h2', { class: 'sec', text: '알림' }));
   const msg = h('p', { class: 'hint', 'aria-live': 'polite' });
   if (!pushSupported() || !isStandalone()) {
@@ -1135,7 +989,13 @@ async function render() {
   if (route.name === 'home') node = renderHome();
   else if (route.name === 'settings') node = renderSettings();
   else if (route.name === 'new') node = isConfigured() ? recordForm(null, route) : setupNeeded();
-  else if (route.name === 'report') node = await renderReport(route);
+  else if (route.name === 'report') {
+    try {
+      node = await (await reportModule()).renderReport(route);
+    } catch (e) {
+      node = h('main', { class: 'page' }, topbar('주간 보고', backBtn()), h('p', { class: 'muted center', text: '보고 화면을 열지 못했어요' }));
+    }
+  }
   else node = await renderRecord(route);
   if (node && seq === renderSeq) {
     app.replaceChildren(node);

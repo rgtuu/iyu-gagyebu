@@ -64,10 +64,11 @@ npm test
 | categories | 쓰기 또는 읽기 | | 카테고리 목록 |
 | quick_get | 쓰기 또는 읽기 | | 빠른 버튼 목록 `{quick: [{mode, icon, reason}] 또는 null}` (settings 탭 key=quick) |
 | quick_set | 쓰기 | `quick`(목록, 12개까지, 이유 20자까지, 이유 중복 없음), `if_empty`(true면 저장된 목록이 없을 때만) | 목록을 통째로 바꾼다. 응답 `{quick: 서버에 있는 목록, applied}` |
-| report_data | 보고 | `week`(월요일 YYYY-MM-DD, 생략하면 이번 주) | `{week, week_end, now, categories, merchant_categories, totals, previous, previous_report, transactions}`. transactions는 그 주와 앞 7일 기록이고 각각 `in_week`, `user_settled`가 붙는다 |
+| report_data | 보고 | `week`(월요일 YYYY-MM-DD, 생략하면 이번 주) | `{week, week_end, now, categories, merchant_categories, totals, previous, previous_report, tobacco_price, check_list, transactions}`. tobacco_price는 담배 섞인 결제에서 담배로 뗄 한 갑 값(서버가 나눠 세므로 카테고리는 하나만 정하면 된다). check_list는 앱이 보이는 확인 목록. transactions는 그 주와 앞 7일 기록이고 각각 `in_week`, `user_settled`가 붙는다 |
 | report_categorize | 보고 | `items: [{id, category_id}]` (1~300개) | 카테고리가 빈 결제와 환불에만 한 번에 쓴다. 기억한 가게는 그 카테고리가 이긴다. 서버 규칙이 넣고 아무도 안 고친 카테고리는 바꿀 수 있고, 규칙과 다르면 그 가게를 기억한다. 응답 `{applied, results: [{id, result: set, replaced_rule, already_set, not_found, not_spending, bad_category, duplicate}], learned: [{merchant, category_id}]}` |
 | report_save | 보고 | `week`, `text`(4000자까지), `check_items`(30개, 각 300자까지), `settlements: [{deposit_id, category_id?}]`(그 주 입금만), `source`(pc 또는 cloud, 기본 cloud) | 숫자는 서버가 다시 계산해 reports 탭에 주마다 한 줄로 쓴다. 같은 주는 덮어쓰고 지난주 숫자도 다시 계산한다. 출처 순위는 rule < cloud < pc이고 낮은 출처가 높은 출처를 덮으려 하면 `better_report_exists`. 응답 `{report, previous_refreshed, replaced?}` |
-| report_get | 쓰기, 읽기, 보고 | `weeks`(1~12, 기본 5), `week` | `{categories, weeks: [{week, week_end, total, spend, settled, income, has_report}], detail: {고른 주의 합계, by_category, report, transactions}}` |
+| report_get | 쓰기, 읽기, 보고 | `weeks`(1~12, 기본 5), `week` | `{categories, weeks: [{week, week_end, total, spend, settled, income, has_report}], detail: {고른 주의 합계, by_category, report, transactions, check_list}}`. 담배 섞인 결제는 by_category에서 담배와 나머지로 나뉘고, 그 기록에 `split: [{cat, amount}]`가 붙는다. check_list: `[{id, occurred_at, amount, merchant, why}]`, why는 `reason`(이유 없음), `tobacco`(담뱃값보다 적음), `transfer`(받는 사람이 내 이름이 아닌 내 계좌 이동) |
+| report_settings_set | 쓰기 | `tobacco_price`(1~100000), `owner_name`(40자까지, 빈 글자는 지움) | 보고 설정을 settings 탭에 쓴다. 응답 `{report_settings}`. list 응답에도 `report_settings`가 온다 |
 | report_rule | 보고 | `week`, `preview`(true면 계산만) | 서버 규칙 보고. 그 주 보고가 없을 때만 빈 카테고리를 가게 기억, 구독 목록, 낱말 규칙으로 채우고 숫자 보고를 쓴다(`source: rule`). 일요일 21:20부터와 월요일에는 10분 쿠팡 메일 트리거가 같은 일을 한다. `preview`는 보고가 있어도 계산 결과만 돌려준다 |
 | report_token | 쓰기 | `rotate`(true면 새로 만듦) | 보고 토큰 값을 돌려준다. 없으면 만든다. 응답 `{token, created}` |
 
@@ -76,7 +77,7 @@ npm test
 - `?token=읽기토큰&since=ISO시각&since_id=ID`: `updated_at`이 바뀐 기록을 최대 200건 돌려준다. 지운 기록도 `deleted: true`로 온다. 응답의 `next_since`와 `next_since_id`를 다음 요청에 넘기면 빠짐없이 이어진다.
 - `?token=읽기토큰&what=categories`: 카테고리 목록.
 
-**오류 코드:** `unauthorized`(토큰 없음이나 틀림), `forbidden`(권한 없는 토큰), `locked`(틀린 토큰 1분 10회 초과로 10분 잠김), `not_configured`(스크립트 속성에 토큰 없음), `busy`(잠금 대기 10초 초과), `bad_json`, `bad_request`, `unknown_action`, `bad_raw_text`, `bad_received_at`, `unknown_source_hint`, `bad_amount`, `bad_kind`, `bad_reason`, `bad_memo`, `bad_merchant`, `bad_category`, `bad_occurred_at`, `bad_client_id`, `bad_since`, `bad_quick`, `bad_week`, `bad_weeks`, `bad_items`, `bad_text`, `bad_check_items`, `bad_settlements`, `bad_source`, `better_report_exists`, `not_found`, `internal`.
+**오류 코드:** `unauthorized`(토큰 없음이나 틀림), `forbidden`(권한 없는 토큰), `locked`(틀린 토큰 1분 10회 초과로 10분 잠김), `not_configured`(스크립트 속성에 토큰 없음), `busy`(잠금 대기 10초 초과), `bad_json`, `bad_request`, `unknown_action`, `bad_raw_text`, `bad_received_at`, `unknown_source_hint`, `bad_amount`, `bad_kind`, `bad_reason`, `bad_memo`, `bad_merchant`, `bad_category`, `bad_occurred_at`, `bad_client_id`, `bad_since`, `bad_quick`, `bad_week`, `bad_weeks`, `bad_items`, `bad_text`, `bad_check_items`, `bad_settlements`, `bad_source`, `bad_tobacco_price`, `bad_owner_name`, `better_report_exists`, `not_found`, `internal`.
 
 ### 동작 확인 (PowerShell)
 

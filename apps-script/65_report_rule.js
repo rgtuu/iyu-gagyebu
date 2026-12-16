@@ -1,10 +1,9 @@
 /**
  * 서버 규칙 보고 (FR-R21, 12월 16일 결정).
  *
- * 주간 보고는 세 곳이 차례로 맡는다. 서로 실패를 바로 알릴 수 없어서 시간으로 나눈다.
+ * 주간 보고는 두 곳이 차례로 맡는다 (클라우드 루틴은 12월 16일 껐다). 서로 실패를 바로 알릴 수 없어서 시간으로 나눈다.
  *   21:00 집 PC 예약 작업: Claude Code로 카테고리, 확인할 것, 정산을 정해 report_save(source=pc).
  *         Claude Code만 실패하면 그 자리에서 report_rule을 부른다.
- *   21:10 클라우드 루틴: 보고가 이미 있으면 아무것도 하지 않는다.
  *   21:20부터 이 서버: 그 주 보고가 아직 없으면 규칙으로 카테고리를 채우고 숫자 보고를 쓴다.
  * 집 PC가 꺼져 있었으면 켜진 뒤 Claude Code 보고로 덮어쓴다 (FR-R23). 그때 규칙이 틀린 가게는
  * report_categorize가 가게 기억에 넣는다 (FR-R24).
@@ -80,11 +79,13 @@ function ruleReportText_(w, prev) {
 }
 
 /** 규칙 보고의 「확인할 것」. */
-function ruleCheckItems_(weekTxs, unknown) {
+var RULE_WHY_TEXT_ = { reason: ': 이유가 비었습니다', tobacco: ': 담뱃값보다 적어 나누지 않았습니다', transfer: ' 이동: 받는 사람이 내 이름이 아닙니다' };
+
+function ruleCheckItems_(weekTxs, unknown, env) {
   var items = [];
-  var noReason = weekTxs.filter(function (t) { return t.kind === 'PAYMENT' && !String(t.reason || '').trim() && t.status !== 'DONE'; });
-  noReason.slice(0, RULE_CHECK_LIST_MAX_).forEach(function (t) { items.push(shortTxLabel_(t) + ': 이유가 비었습니다'); });
-  if (noReason.length > RULE_CHECK_LIST_MAX_) items.push('이유가 빈 결제가 ' + (noReason.length - RULE_CHECK_LIST_MAX_) + '건 더 있습니다');
+  var list = reportCheckList_(weekTxs, env);
+  list.slice(0, RULE_CHECK_LIST_MAX_).forEach(function (t) { items.push(shortTxLabel_(t) + RULE_WHY_TEXT_[t.why]); });
+  if (list.length > RULE_CHECK_LIST_MAX_) items.push('확인할 기록이 ' + (list.length - RULE_CHECK_LIST_MAX_) + '건 더 있습니다');
   unknown.slice(0, RULE_CHECK_LIST_MAX_).forEach(function (t) { items.push(shortTxLabel_(t) + ': 카테고리를 정하지 못했습니다'); });
   if (unknown.length > RULE_CHECK_LIST_MAX_) items.push('카테고리를 못 정한 결제가 ' + (unknown.length - RULE_CHECK_LIST_MAX_) + '건 더 있습니다');
   var deposits = weekTxs.filter(function (t) { return t.kind === 'DEPOSIT' && !isUserSettled_(t); });
@@ -121,7 +122,7 @@ function planRuleReport_(ctx, startMs, env) {
   var prev = computeWeek_(filled, startMs - 7 * DAY_MS_, env);
   return {
     picks: picks, unknown: unknown, weekTxs: weekTxs, week: w,
-    text: ruleReportText_(w, prev), checks: ruleCheckItems_(weekTxs, unknown)
+    text: ruleReportText_(w, prev), checks: ruleCheckItems_(weekTxs, unknown, env)
   };
 }
 

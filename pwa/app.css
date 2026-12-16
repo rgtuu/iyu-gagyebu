@@ -366,6 +366,10 @@ button.sum:active { opacity: .6; }
 .rp-total { margin: 2px 0 0; font-family: var(--font-num); font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .rp-extra { margin: 4px 0 0; font-size: 14px; color: var(--muted); white-space: pre; }
 .rp-extra .dep { color: var(--accent); font-weight: 600; }
+.rp-in { border: 0; background: none; padding: 10px 0; margin: -10px 0; font: inherit; color: inherit; min-height: 44px; }
+.rp-in:active { opacity: .6; }
+.rp-check .sec { margin: 0 0 6px; }
+.rp-check .txlist { margin: 0 -20px; }
 .cbars { list-style: none; margin: 18px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .cbar { width: 100%; border: 0; background: none; padding: 8px 0; display: flex; flex-direction: column; gap: 6px; text-align: left; min-height: 44px; }
 .cbar:active { opacity: .6; }
