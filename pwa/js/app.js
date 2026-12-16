@@ -399,11 +399,11 @@ function txRow(t, now, failed) {
   // 입금에는 카테고리를 보이지 않는다: 정산인지 아닌지 목록에서 알 수 없게 한다 (사용자 결정 2026-12-15).
   const cat = t.kind === 'DEPOSIT' || t.kind === 'TRANSFER' ? '' : catName(t.category_id);
   const sub = [t.merchant || src, cat, t.reason || memoAsReason ? '' : memo].filter(Boolean).join(' / ');
-  // 입금은 앞에 +를 붙이고 하늘색 (사용자 결정 2026-12-15). 내 계좌 이동은 흐리게.
+  // 입금은 앞에 +를 붙이고 줄 전체를 파랑으로, 내 계좌 이동은 회색 섞인 파랑으로 (사용자 결정 2026-12-16).
   const amtText = failed ? '₩?' : (t.kind === 'DEPOSIT' ? '+' : '') + won(Math.abs(t.amount));
   const amtClass = 'amt' + (t.kind === 'DEPOSIT' ? ' dep' : t.kind === 'REFUND' ? ' plus' : t.kind === 'TRANSFER' ? ' moved' : '');
   return h('li', null, h('button', {
-    class: 'tx' + (failed ? ' failed' : '') + (t._queued ? ' queued' : ''),
+    class: 'tx' + (t.kind === 'DEPOSIT' ? ' dep' : t.kind === 'TRANSFER' ? ' moved' : '') + (failed ? ' failed' : '') + (t._queued ? ' queued' : ''),
     onclick: () => (local ? toast('아직 보내는 중이라 고칠 수 없어요') : go(`#/r/${t.id}`)),
   },
   txAvatar(t),

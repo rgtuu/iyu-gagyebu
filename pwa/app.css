@@ -30,7 +30,7 @@
   --warn-soft: #ffeeee;
   --wait: #a87c00;
   --wait-soft: #fff6d6;
-  --sky: #1ea7e4;
+  --moved: #5a8bd0; /* 원화 표시 파랑(--accent)에 회색을 섞은 색: 내 계좌 이동 */
   --radius: 24px;
   --push-line: #d5dbe0;
   color-scheme: light;
@@ -40,7 +40,7 @@
     --bg: #101013; --card: #1d1d22; --soft: #26262c; --chip: #2c2c35;
     --ink: #f2f3f5; --ink-2: #d6d9de; --ink-3: #b3b8c0; --muted: #8b919a; --faint: #5d626b; --line: #2c2c35;
     --accent: #3182f6; --accent-press: #4c94f7; --accent-soft: #1b2a40; --accent-ink: #79b2ff;
-    --warn: #ff6b73; --warn-soft: #3a1d20; --wait: #e8c35a; --wait-soft: #332a12; --sky: #4cc3f2;
+    --warn: #ff6b73; --warn-soft: #3a1d20; --wait: #e8c35a; --wait-soft: #332a12; --moved: #5a89cd;
     --push-line: #3a3a44;
     color-scheme: dark;
   }
@@ -336,8 +336,14 @@ html.sheet-open, html.sheet-open body { overflow: hidden; }
 .qbox .qhint { margin: 10px 0 0; font-size: 13px; color: var(--muted, #8b95a1); }
 
 /* ---------- 입금, 정산, 내 계좌 이동 (사용자 결정 2026-12-15) ---------- */
-.amt.dep { color: var(--sky); }
-.amt.moved { color: var(--faint); }
+/* 입금은 줄 전체(이유, 가게, 금액, 시각)를 원화 표시·직접 입력 버튼과 같은 파랑으로,
+   내 계좌 이동은 그 파랑에 회색을 섞은 색으로 (사용자 결정 2026-12-16). 금액 못 읽음(빨강)과 대기(노랑)가 먼저다. */
+.amt.dep { color: var(--accent); }
+.amt.moved { color: var(--moved); }
+.tx.dep:not(.failed) .r, .tx.dep:not(.failed) .amt { color: var(--accent); font-weight: 600; }
+.tx.dep:not(.failed):not(.queued) .sub { color: var(--accent); opacity: .75; }
+.tx.moved:not(.failed) .r, .tx.moved:not(.failed) .amt { color: var(--moved); font-weight: 600; }
+.tx.moved:not(.failed):not(.queued) .sub { color: var(--moved); opacity: .75; }
 .btn.settle { background: var(--chip); color: var(--ink-2); min-height: 52px; border-radius: 16px; font-weight: 600; }
 .btn.settle.on { background: var(--accent-soft); color: var(--accent-ink); }
 
@@ -360,7 +366,7 @@ button.sum:active { opacity: .6; }
 .wbar:active { opacity: .6; }
 .rp-range { margin: 0; font-size: 14px; color: var(--muted); }
 .rp-total { margin: 2px 0 0; font-family: var(--font-num); font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.rp-extra { margin: 4px 0 0; font-size: 14px; color: var(--sky); white-space: pre; }
+.rp-extra { margin: 4px 0 0; font-size: 14px; color: var(--accent); white-space: pre; }
 .cbars { list-style: none; margin: 18px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .cbar { width: 100%; border: 0; background: none; padding: 8px 0; display: flex; flex-direction: column; gap: 6px; text-align: left; min-height: 44px; }
 .cbar:active { opacity: .6; }
