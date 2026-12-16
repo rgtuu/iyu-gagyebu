@@ -3,7 +3,7 @@
 // 푸시: 서버는 내용 없는 푸시를 보낸다. 깨어나면 기본 문구로 바로 띄우고, push_note로 문구와 열 주소를 받아 채운다.
 // 파일을 고치면 VERSION을 올린다.
 
-const VERSION = 'v35';
+const VERSION = 'v36';
 const CACHE = 'iyu-gagyebu-' + VERSION;
 const FILES = [
   './', './index.html', './app.css', './manifest.webmanifest',
@@ -61,7 +61,7 @@ async function readConfig() {
   return r ? r.json() : null;
 }
 
-// 서버가 오래 쉬었다 깨면 첫 응답이 늦다. 10초씩 두 번까지 부른다 (알림은 이미 떠 있다).
+// 서버가 오래 쉬었다 깨면 첫 응답이 늦다. 10초씩 두 번까지 부른다 (전체는 NOTE_WAIT_MS까지).
 async function fetchNote() {
   const cfg = await readConfig();
   if (!cfg || !cfg.url || !cfg.token) return null;
@@ -97,9 +97,6 @@ function safeUrl(u) {
   return typeof u === 'string' && /^#\/[0-9A-Za-z/_?=&.-]{0,120}$/.test(u) ? u : '#/';
 }
 
-// 푸시가 오면 기다리지 않고 바로 띄운다 (서버를 한 번 더 부르는 데 2~3초 걸린다).
-// 대부분은 결제 알림이라 기본 문구 그대로 맞고, 누르면 열 주소는 받아 오는 대로 저장해 둔다.
-// 받아 온 문구가 다르면 (밤 10시, 밤사이, 주간 보고, 시험) 같은 알림을 닫고 새 문구로 다시 띄운다.
 const NOTE_KEY = (id) => './__gb_note__/' + id;
 const OPEN_KEY = './__gb_open__';
 
@@ -128,17 +125,21 @@ function showNote(text, id) {
   });
 }
 
+// 문구를 받아 온 뒤 한 번만 띄운다 (12-17). iPhone은 띄운 알림을 닫거나 같은 tag로 바꿔 주지 않아서,
+// 기본 문구를 먼저 띄우고 바꾸면 알림이 두 건 남는다. 15초 안에 못 받으면 기본 문구로 띄운다.
+const NOTE_WAIT_MS = 15000;
+
 async function onPush() {
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  await showNote(FALLBACK.text, id);
-  const note = await fetchNote().catch(() => null);
+  let timer;
+  const note = await Promise.race([
+    fetchNote().catch(() => null),
+    new Promise((r) => { timer = setTimeout(() => r(null), NOTE_WAIT_MS); }),
+  ]);
+  clearTimeout(timer);
   const ok = note && typeof note.text === 'string' && note.text;
   await putNoteUrl(id, safeUrl(ok ? note.url : FALLBACK.url));
-  if (ok && note.text !== FALLBACK.text) {
-    const old = await self.registration.getNotifications({ tag: 'gb-' + id }).catch(() => []);
-    old.forEach((n) => n.close());
-    await showNote(note.text, id);
-  }
+  await showNote(ok ? note.text : FALLBACK.text, id);
 }
 
 self.addEventListener('push', (e) => {

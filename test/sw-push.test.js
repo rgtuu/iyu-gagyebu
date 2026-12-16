@@ -1,4 +1,4 @@
-// 서비스 워커 푸시: 받자마자 기본 문구로 띄우고, 받아 온 문구가 다를 때만 바꿔 띄운다.
+// 서비스 워커 푸시: 문구를 받아 온 뒤 한 번만 띄운다. 못 받으면 기본 문구로 한 번.
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -41,7 +41,7 @@ function makeSw(noteResponse, opts = {}) {
       return { json: async () => r };
     },
     Response: class { constructor(b) { this.b = b; } async text() { return this.b; } },
-    URL, AbortController, setTimeout, clearTimeout, console, Date, Math, JSON, Promise,
+    URL, AbortController, setTimeout: opts.fast ? (f, ms) => setTimeout(f, Math.min(ms, 20)) : setTimeout, clearTimeout, console, Date, Math, JSON, Promise,
   };
   vm.runInNewContext(src, ctx);
   const fire = async (type, ev) => { let p; listeners[type]({ ...ev, waitUntil(x) { p = x; } }); await p; };
@@ -58,16 +58,23 @@ test('결제 알림: 바로 기본 문구, 다시 띄우지 않음, 누르면 �
   assert.deepEqual(sw.opened, ['https://x.test/app/#/r/AB12?push=1']);
 });
 
-test('기본 문구가 먼저 뜬 뒤 서버 응답을 기다린다', async () => {
+test('문구를 받은 뒤 한 번만 띄운다 (iPhone에 두 건 남지 않게)', async () => {
   let open; const gate = new Promise((r) => { open = r; });
-  const sw = makeSw({ ok: true, note: { text: '알림이 켜졌습니다.', url: '#/' } }, { fetchGate: gate });
+  const sw = makeSw({ ok: true, note: { text: '밤사이 작성이 필요한 지출이 1건 있습니다.', url: '#/r/AB12?chain=1' } }, { fetchGate: gate });
   const done = sw.fire('push', {});
   await new Promise((r) => setTimeout(r, 10));
-  assert.equal(sw.shown.length, 1, '서버 응답 전에 이미 떠 있다');
+  assert.equal(sw.shown.length, 0, '서버 응답 전에는 띄우지 않는다');
   open(); await done;
-  assert.deepEqual(sw.closed, ['작성이 필요한 지출이 있습니다.']);
-  assert.equal(sw.shown[1].text, '알림이 켜졌습니다.');
-  assert.equal(sw.shown[1].tag, sw.shown[0].tag);
+  assert.equal(sw.shown.length, 1);
+  assert.equal(sw.shown[0].text, '밤사이 작성이 필요한 지출이 1건 있습니다.');
+  assert.deepEqual(sw.closed, []);
+});
+
+test('서버가 오래 답이 없으면 기본 문구로 한 번 띄운다', async () => {
+  const sw = makeSw({ ok: true, note: { text: '이번 주 보고가 도착했습니다.', url: '#/report' } }, { fetchGate: new Promise(() => {}), fast: true });
+  await sw.fire('push', {});
+  assert.equal(sw.shown.length, 1);
+  assert.equal(sw.shown[0].text, '작성이 필요한 지출이 있습니다.');
 });
 
 test('주간 보고 알림: 문구를 바꿔 띄우고 누르면 보고 화면, 열린 창이 있으면 그 창으로', async () => {
