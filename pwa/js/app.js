@@ -393,7 +393,8 @@ function txRow(t, now, failed) {
   // 쿠팡 주문은 이유 대신 메모(상품명)를 크게 보인다.
   const memo = memoText(t.memo);
   const memoAsReason = !t.reason && t.source === 'COUPANG' && memo;
-  const reason = t.reason || memoAsReason ? h('span', { class: 'r', text: t.reason || memo }) : h('span', { class: 'r none', text: noReason });
+  // 제목은 검정, 내 계좌 이동만 회색 (사용자 결정 2026-12-16).
+  const reason = h('span', { class: 'r' + (t.kind === 'TRANSFER' || failed && !t.reason ? ' none' : ''), text: t.reason || memoAsReason || noReason });
   const src = SOURCE_LABEL[t.source] || t.source;
   // 목록에는 출처(은행 이름)를 빼고 가맹점만 보인다. 가맹점이 없을 때만 출처를 쓴다 (사용자 결정 2026-12-14).
   // 입금에는 카테고리를 보이지 않는다: 정산인지 아닌지 목록에서 알 수 없게 한다 (사용자 결정 2026-12-15).

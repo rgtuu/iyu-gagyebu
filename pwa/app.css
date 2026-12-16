@@ -30,7 +30,7 @@
   --warn-soft: #ffeeee;
   --wait: #a87c00;
   --wait-soft: #fff6d6;
-  --moved: #5a8bd0; /* 원화 표시 파랑(--accent)에 회색을 섞은 색: 내 계좌 이동 */
+  --moved: #8d9db6; /* 원화 표시 파랑을 크게 흐린 회청색: 들어온 돈의 내 계좌 이동 */
   --radius: 24px;
   --push-line: #d5dbe0;
   color-scheme: light;
@@ -40,7 +40,7 @@
     --bg: #101013; --card: #1d1d22; --soft: #26262c; --chip: #2c2c35;
     --ink: #f2f3f5; --ink-2: #d6d9de; --ink-3: #b3b8c0; --muted: #8b919a; --faint: #5d626b; --line: #2c2c35;
     --accent: #3182f6; --accent-press: #4c94f7; --accent-soft: #1b2a40; --accent-ink: #79b2ff;
-    --warn: #ff6b73; --warn-soft: #3a1d20; --wait: #e8c35a; --wait-soft: #332a12; --moved: #5a89cd;
+    --warn: #ff6b73; --warn-soft: #3a1d20; --wait: #e8c35a; --wait-soft: #332a12; --moved: #6e7d95;
     --push-line: #3a3a44;
     color-scheme: dark;
   }
@@ -337,7 +337,7 @@ html.sheet-open, html.sheet-open body { overflow: hidden; }
 
 /* ---------- 입금, 정산, 내 계좌 이동 (사용자 결정 2026-12-15) ---------- */
 /* 입금은 금액 글자만 원화 표시·직접 입력 버튼과 같은 파랑, 앞에 + (사용자 결정 2026-12-16).
-   입금을 내 계좌 이동으로 바꾸면 금액만 그 파랑에 회색을 섞은 색, +는 그대로. 나간 돈의 이동은 흐린 회색.
+   입금을 내 계좌 이동으로 바꾸면 금액만 크게 흐린 회청색, +는 그대로. 나간 돈의 이동은 흐린 회색.
    줄의 다른 글자는 다른 기록과 같다. */
 .amt.dep { color: var(--accent); }
 .amt.moved { color: var(--moved); }
