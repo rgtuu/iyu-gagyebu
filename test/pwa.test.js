@@ -335,7 +335,7 @@ test('보고 막대: 가장 큰 값이 100, 0과 음수는 0, 작은 값도 최�
 });
 
 test('정산과 내 계좌 이동: 정산은 입금의 「정산」만, 이동은 이유 없이 DONE, 되돌리면 적어 둔 종류', async () => {
-  const { isSettled, serverHas, transferUndoKind, statusAfterEdit, applyQueue } = await load('logic.js');
+  const { isSettled, serverHas, transferUndoKind, isIncoming, statusAfterEdit, applyQueue } = await load('logic.js');
   assert.equal(isSettled({ kind: 'DEPOSIT', category_id: '정산' }), true);
   assert.equal(isSettled({ kind: 'PAYMENT', category_id: '정산' }), false);
   assert.equal(isSettled({ kind: 'DEPOSIT', category_id: '' }), false);
@@ -345,6 +345,11 @@ test('정산과 내 계좌 이동: 정산은 입금의 「정산」만, 이동�
   assert.equal(transferUndoKind({ related_id: 'kind:DEPOSIT' }), 'DEPOSIT');
   assert.equal(transferUndoKind({ related_id: '' }), 'PAYMENT');
   assert.equal(transferUndoKind({ related_id: 'kind:EVIL' }), 'PAYMENT');
+  assert.equal(isIncoming({ kind: 'DEPOSIT' }), true);
+  assert.equal(isIncoming({ kind: 'TRANSFER', related_id: 'kind:DEPOSIT' }), true);
+  assert.equal(isIncoming({ kind: 'TRANSFER', related_id: 'kind:PAYMENT' }), false);
+  assert.equal(isIncoming({ kind: 'TRANSFER', related_id: '' }), false);
+  assert.equal(isIncoming({ kind: 'PAYMENT' }), false);
   assert.equal(statusAfterEdit({ kind: 'TRANSFER', reason: '', source: 'HANA_BANK', status: 'PENDING_REASON' }, false), 'DONE');
   const list = {
     recent: [{ id: 'A', kind: 'PAYMENT', source: 'HANA_BANK', status: 'PENDING_REASON', reason: '', occurred_at: '2026-12-14T10:00:00+09:00' }],
@@ -360,7 +365,7 @@ test('보고 화면 파일이 서비스 워커 버전과 함께 올라감', () =
   const fs = require('node:fs');
   const root = path.join(__dirname, '..', 'pwa');
   const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-  assert.match(sw, /const VERSION = 'v30';/);
+  assert.match(sw, /const VERSION = 'v31';/);
   const app = fs.readFileSync(path.join(root, 'js', 'app.js'), 'utf8');
   assert.ok(app.includes("call('report_get'"));
   assert.ok(!/innerHTML/.test(app), '서버 글자는 textContent로만');

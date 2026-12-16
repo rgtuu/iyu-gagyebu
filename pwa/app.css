@@ -337,9 +337,11 @@ html.sheet-open, html.sheet-open body { overflow: hidden; }
 
 /* ---------- 입금, 정산, 내 계좌 이동 (사용자 결정 2026-12-15) ---------- */
 /* 입금은 금액 글자만 원화 표시·직접 입력 버튼과 같은 파랑, 앞에 + (사용자 결정 2026-12-16).
-   내 계좌 이동은 금액 글자만 그 파랑에 회색을 섞은 색. 줄의 다른 글자는 다른 기록과 같다. */
+   입금을 내 계좌 이동으로 바꾸면 금액만 그 파랑에 회색을 섞은 색, +는 그대로. 나간 돈의 이동은 흐린 회색.
+   줄의 다른 글자는 다른 기록과 같다. */
 .amt.dep { color: var(--accent); }
 .amt.moved { color: var(--moved); }
+.amt.moved-out { color: var(--faint); }
 .btn.settle { background: var(--chip); color: var(--ink-2); min-height: 52px; border-radius: 16px; font-weight: 600; }
 .btn.settle.on { background: var(--accent-soft); color: var(--accent-ink); }
 
