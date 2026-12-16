@@ -210,6 +210,23 @@ test('밤 10시: 오늘 이유가 빈 결제가 있을 때만 한 번', () => {
   assert.equal(env2.sent.length, 1, '하루 한 번');
 });
 
+test('구독 (FR-H12): 배달의민족 구독료는 즉시 알림도 밤 10시 알림도 없음', () => {
+  const env = pushEnv('2026-12-16T09:00:00+09:00');
+  subscribe(env);
+  env.ingestAt('2026-12-16T09:06:30+09:00', hana('12/16 09:06', '1,990', '우아한형제들_배 김가명'));
+  assert.equal(env.sent.length, 0, '즉시 알림 없음');
+  // 규칙 전에 들어와 이유를 기다리던 기록도 밤 10시 전에 고쳐서 세지 않는다
+  const [tx] = env.repo.allTransactions();
+  tx.status = 'PENDING_REASON'; tx.category_id = '';
+  env.repo.updateTransaction(tx);
+  env.clock.t = Date.parse('2026-12-16T22:00:00+09:00');
+  const r = plain(env.core.runEveningPush_(env.ctx));
+  env.runJobs();
+  assert.equal(r.count, 0);
+  assert.equal(env.sent.length, 0);
+  assert.equal(env.repo.allTransactions()[0].status, 'DONE');
+});
+
 test('주간 보고: 저장되면 한 번 보내고, 누르면 보고 화면', () => {
   const env = pushEnv('2026-12-20T21:02:00+09:00');
   env.tokens.report = crypto.randomBytes(32).toString('hex');

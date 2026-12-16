@@ -360,7 +360,7 @@ test('보고 화면 파일이 서비스 워커 버전과 함께 올라감', () =
   const fs = require('node:fs');
   const root = path.join(__dirname, '..', 'pwa');
   const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-  assert.match(sw, /const VERSION = 'v27';/);
+  assert.match(sw, /const VERSION = 'v28';/);
   const app = fs.readFileSync(path.join(root, 'js', 'app.js'), 'utf8');
   assert.ok(app.includes("call('report_get'"));
   assert.ok(!/innerHTML/.test(app), '서버 글자는 textContent로만');
@@ -472,4 +472,18 @@ test('당겨서 새로고침 (FR-L15): 당길수록 무거워지고, 서비스 �
   assert.ok(sw.includes("'./js/pull.js'") && sw.includes("'./js/face.js'"));
   const app = fs.readFileSync(path.join(root, 'js', 'app.js'), 'utf8');
   assert.ok(app.includes('setupPull('));
+});
+
+test('구독 (FR-H12): 앱의 목록이 서버 목록과 같고, 고칠 때 이유를 묻지 않음', async () => {
+  const fs = require('node:fs');
+  const { isSubscription, statusAfterEdit, SUBSCRIPTIONS } = await load('logic.js');
+  const core = require('./helpers').loadCore();
+  assert.deepEqual(SUBSCRIPTIONS.map((s) => [s.merchantPrefix, s.amount]),
+    JSON.parse(JSON.stringify(core.SUBSCRIPTIONS_)).map((s) => [s.merchant_prefix, s.amount]));
+  const tx = { source: 'HANA_BANK', kind: 'PAYMENT', merchant: '우아한형제들_배', amount: 1990, reason: '', status: 'DONE' };
+  assert.equal(isSubscription(tx), true);
+  assert.equal(statusAfterEdit(tx, false), 'DONE');
+  assert.equal(isSubscription({ ...tx, amount: 2000 }), false);
+  assert.equal(statusAfterEdit({ ...tx, amount: 2000, status: 'PENDING_REASON' }, true), 'PENDING_REASON');
+  void fs;
 });

@@ -412,6 +412,8 @@ function pollCoupangMail() {
   var last = Number(props.getProperty(COUPANG_MAIL_PROP_)) || (nowSec - COUPANG_MAIL_FIRST_SEC_);
   var q = COUPANG_MAIL_QUERY_ + ' after:' + (last - COUPANG_MAIL_OVERLAP_SEC_);
   var ctx = buildCtx_();
+  // 구독 규칙이 생기기 전에 들어온 기록을 고친다 (FR-H12). 고칠 것이 없으면 읽기만 한다.
+  safeRun_(function () { return runLocked_(ctx, function () { healSubscriptions_(ctx); return { ok: true }; }); });
   var pageToken = null;
   var done = 0;
   do {

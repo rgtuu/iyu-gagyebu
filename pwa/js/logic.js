@@ -106,12 +106,23 @@ export function isTopupCandidate(tx) {
   return m.includes('쿠팡') || m.includes('쿠페이');
 }
 
+/** 서버 apps-script/25_subscription.js의 SUBSCRIPTIONS_와 같은 목록 (FR-H12). 고칠 때 둘 다 고친다. */
+export const SUBSCRIPTIONS = [{ merchantPrefix: '우아한형제들', amount: 1990 }];
+
+/** 구독 목록과 맞는 하나 출금이면 true. 이유를 묻지 않는다. */
+export function isSubscription(tx) {
+  if (!tx || tx.kind !== 'PAYMENT' || (tx.source !== 'HANA_BANK' && tx.source !== 'HANA_CARD')) return false;
+  const m = String(tx.merchant || '').replace(/\s+/g, '');
+  return SUBSCRIPTIONS.some((s) => m.startsWith(s.merchantPrefix) && Number(tx.amount) === s.amount);
+}
+
 /** 서버의 statusFor_와 같은 규칙 (전송 대기 중인 수정을 화면에 미리 반영할 때 쓴다). */
 export function statusAfterEdit(tx, amountGiven) {
   if (tx.status === 'PARSE_FAILED' && !amountGiven) return 'PARSE_FAILED';
   if (tx.reason && String(tx.reason).trim()) return 'DONE';
   if (tx.kind === 'TOPUP' || tx.kind === 'DEPOSIT' || tx.kind === 'TRANSFER') return 'DONE';
   if (tx.source === 'COUPANG') return 'DONE';
+  if (isSubscription(tx)) return 'DONE';
   return 'PENDING_REASON';
 }
 

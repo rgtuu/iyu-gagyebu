@@ -482,3 +482,61 @@ test('빠른 버튼: 목록을 못 읽어도 list는 성공하고 quick 키만 �
   assert.equal(res.ok, true);
   assert.equal('quick' in res, false);
 });
+
+// ---- 구독 (FR-H12) ----
+const BAEMIN = '[Web발신]\n하나,12/16 09:06\n999-******-00000\n출금1,990원\n우아한형제들_배 김가명';
+
+test('구독: 배달의민족 1,990원은 이유를 묻지 않고 구독 카테고리로 DONE', () => {
+  const env = makeEnv();
+  const r = ingest(env, BAEMIN, { received_at: '2026-12-16T09:06:30+09:00' });
+  assert.equal(r.status, 'DONE');
+  assert.equal(r.skip, true);
+  assert.equal(r.subscription, true);
+  const [tx] = env.repo.allTransactions();
+  assert.equal(tx.merchant, '우아한형제들_배');
+  assert.equal(tx.category_id, 'sub');
+  assert.equal(tx.reason, '');
+  const list = env.post({ token: env.tokens.read, action: 'list' });
+  assert.equal(list.pending.length, 0, '「이유 미입력」에 들어가지 않는다');
+});
+
+test('구독: 금액이 다르거나 다른 가게면 평소처럼 이유를 기다림', () => {
+  const env = makeEnv();
+  const other = ingest(env, BAEMIN.replace('1,990', '15,000'), { received_at: '2026-12-16T09:06:30+09:00' });
+  assert.equal(other.status, 'PENDING_REASON');
+  assert.equal(other.subscription, undefined);
+  const shop = ingest(env, BAEMIN.replace('우아한형제들_배', '스타벅스'), { received_at: '2026-12-16T09:07:30+09:00' });
+  assert.equal(shop.status, 'PENDING_REASON');
+  const dep = ingest(env, BAEMIN.replace('출금', '입금'), { received_at: '2026-12-16T09:08:30+09:00' });
+  assert.equal(dep.kind, 'DEPOSIT');
+  const txs = env.repo.allTransactions();
+  assert.ok(txs.every((t) => t.category_id !== 'sub'));
+});
+
+test('구독: 메모를 고쳐도 DONE이 유지되고, 사용자가 고른 카테고리는 덮지 않음', () => {
+  const env = makeEnv();
+  const r = ingest(env, BAEMIN, { received_at: '2026-12-16T09:06:30+09:00' });
+  const u = env.post({ token: env.tokens.write, action: 'update', id: r.id, memo: '배민클럽' });
+  assert.equal(u.transaction.status, 'DONE');
+  const c = env.post({ token: env.tokens.write, action: 'update', id: r.id, category_id: 'food' });
+  assert.equal(c.transaction.category_id, 'food');
+  assert.equal(c.transaction.status, 'DONE');
+});
+
+test('구독: 규칙 전에 들어온 기록은 healSubscriptions_가 고침 (이유와 금액은 그대로)', () => {
+  const env = makeEnv();
+  const r = ingest(env, BAEMIN, { received_at: '2026-12-16T09:06:30+09:00' });
+  const tx = env.repo.findTransactionById(r.id);
+  tx.status = 'PENDING_REASON';
+  tx.category_id = '';
+  env.repo.updateTransaction(tx);
+  const keep = ingest(env, HANA_OUT, { received_at: '2026-12-16T09:10:00+09:00' });
+  assert.equal(env.core.healSubscriptions_(env.ctx), 1);
+  const fixed = env.repo.findTransactionById(r.id);
+  assert.equal(fixed.status, 'DONE');
+  assert.equal(fixed.category_id, 'sub');
+  assert.equal(fixed.amount, 1990);
+  assert.equal(fixed.reason, '');
+  assert.equal(env.repo.findTransactionById(keep.id).status, 'PENDING_REASON');
+  assert.equal(env.core.healSubscriptions_(env.ctx), 0, '두 번째는 고칠 것이 없다');
+});

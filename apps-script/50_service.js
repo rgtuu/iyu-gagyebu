@@ -171,6 +171,8 @@ function actionIngest_(req, ctx) {
     created_at: stamp,
     updated_at: stamp
   };
+  // 구독 목록과 맞으면 카테고리 「구독」을 먼저 붙인다 (FR-H12). 상태는 statusFor_가 DONE으로 둔다.
+  if (parsed.parsed_ok) applySubscription_(tx);
   tx.status = parsed.parsed_ok ? statusFor_(tx) : 'PARSE_FAILED';
   applyMerchantMemory_(repo, tx);
   repo.insertTransaction(tx);
@@ -202,6 +204,8 @@ function ingestReply_(tx, extra) {
   if (tx.source === 'KAKAOPAY' && tx.kind === 'PAYMENT' && tx.amount_parsed === 10000) r.amount_check = true;
   // 쿠팡 주문은 적을 이유가 없으니 단축어가 입력 화면을 열지 않는다 (사용자 결정 2026-12-14).
   if (tx.kind === 'TOPUP' || tx.source === 'COUPANG') r.skip = true;
+  // 구독도 적을 이유가 없다 (FR-H12).
+  if (subscriptionFor_(tx)) { r.skip = true; r.subscription = true; }
   if (tx.memo) r.memo = tx.memo;
   Object.keys(extra || {}).forEach(function (k) {
     if (extra[k]) r[k] = extra[k];
@@ -214,12 +218,14 @@ function ingestReply_(tx, extra) {
  * 충전(TOPUP)과 입금(DEPOSIT)은 소비가 아니라서 이유를 묻지 않으므로 DONE (입금은 사용자 결정 2026-12-14).
  * 내 계좌 이동(TRANSFER)도 소비가 아니라서 DONE (사용자 결정 2026-12-15).
  * 쿠팡 주문은 메모에 상품명이 있어 이유를 묻지 않으므로 DONE (사용자 결정 2026-12-14).
+ * 구독 목록과 맞는 하나 출금도 이유를 묻지 않으므로 DONE (FR-H12, 사용자 결정 2026-12-16).
  * 나머지는 PENDING_REASON.
  */
 function statusFor_(tx) {
   if (tx.reason && String(tx.reason).trim() !== '') return 'DONE';
   if (tx.kind === 'TOPUP' || tx.kind === 'DEPOSIT' || tx.kind === 'TRANSFER') return 'DONE';
   if (tx.source === 'COUPANG') return 'DONE';
+  if (subscriptionFor_(tx)) return 'DONE';
   return 'PENDING_REASON';
 }
 

@@ -405,12 +405,18 @@ function kstDayStart_(ms) {
   return Date.UTC(p.y, p.mo - 1, p.d) - KST_OFFSET_MS_;
 }
 
+/** 세기 전에 구독 기록을 고친다 (FR-H12). 실패해도 알림은 그대로 보낸다. */
+function healSubscriptionsSafe_(ctx) {
+  try { healSubscriptions_(ctx); } catch (e) { console.error('subscription heal: ' + e); }
+}
+
 /** 밤 10시 트리거: 오늘 이유가 빈 결제가 있으면 한 번. */
 function runEveningPush_(ctx) {
   var now = ctx.now();
   var day = kstDayKey_(now);
   var st = pushState_(ctx.repo);
   if (st.evening_done === day) return { ok: true, sent: false };
+  healSubscriptionsSafe_(ctx);
   var start = kstDayStart_(now);
   var list = pendingToday_(ctx, start, start + DAY_MS_, 'occurred_at');
   st.evening_done = day;
@@ -426,6 +432,7 @@ function runMorningPush_(ctx) {
   var day = kstDayKey_(now);
   var st = pushState_(ctx.repo);
   if (st.morning_done === day) return { ok: true, sent: false };
+  healSubscriptionsSafe_(ctx);
   var start = kstDayStart_(now);
   var end = Math.min(now + 1, start + PUSH_MORNING_HOUR_ * 60 * 60 * 1000);
   var list = pendingToday_(ctx, start, end, 'received_at', isPushPayment_);
