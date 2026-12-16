@@ -15,9 +15,11 @@ var SCHEMA_ = {
   // 앱 설정. 한 줄에 하나 (key=quick: 빠른 버튼 목록 JSON, FR-S11). 없으면 서버가 처음 쓸 때 만든다.
   settings: ['key', 'value', 'updated_at'],
   // 주간 보고 (월~일). 한 주에 한 줄. 없으면 서버가 처음 쓸 때 만든다.
-  // by_category, check_items, settlements는 JSON 글자. 숫자는 서버가 기록에서 계산한다.
+  // by_category, check_items, settlements, rule_cats는 JSON 글자. 숫자는 서버가 기록에서 계산한다.
+  // source: 누가 썼나 (pc | cloud | rule, 빈칸은 cloud). rule_cats: 서버 규칙이 채운 기록 {id: 카테고리}.
+  // source와 rule_cats는 12월 16일에 붙은 칸이라 예전 탭에는 머리글이 없을 수 있다 (putReport가 채운다).
   reports: ['week', 'week_end', 'total', 'spend', 'settled', 'income', 'by_category', 'text', 'check_items',
-    'settlements', 'generated_at', 'updated_at']
+    'settlements', 'generated_at', 'updated_at', 'source', 'rule_cats']
 };
 
 // TRANSFER: 내 계좌 사이 이동. 소비에도 들어온 돈에도 넣지 않는다.

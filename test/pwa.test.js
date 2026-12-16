@@ -365,7 +365,7 @@ test('보고 화면 파일이 서비스 워커 버전과 함께 올라감', () =
   const fs = require('node:fs');
   const root = path.join(__dirname, '..', 'pwa');
   const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-  assert.match(sw, /const VERSION = 'v32';/);
+  assert.match(sw, /const VERSION = 'v33';/);
   const app = fs.readFileSync(path.join(root, 'js', 'app.js'), 'utf8');
   assert.ok(app.includes("call('report_get'"));
   assert.ok(!/innerHTML/.test(app), '서버 글자는 textContent로만');
@@ -491,4 +491,13 @@ test('구독 (FR-H12): 앱의 목록이 서버 목록과 같고, 고칠 때 이�
   assert.equal(isSubscription({ ...tx, amount: 2000 }), false);
   assert.equal(statusAfterEdit({ ...tx, amount: 2000, status: 'PENDING_REASON' }, true), 'PENDING_REASON');
   void fs;
+});
+
+test('보고 출처 이름: PC, 클라우드, 서버 규칙. 모르는 값은 빈 글자', async () => {
+  const { reportSourceLabel } = await load('logic.js');
+  assert.equal(reportSourceLabel('pc'), 'Claude (집 PC)');
+  assert.equal(reportSourceLabel('cloud'), 'Claude (클라우드)');
+  assert.equal(reportSourceLabel('rule'), '서버 규칙 (숫자만)');
+  assert.equal(reportSourceLabel('toString'), '');
+  assert.equal(reportSourceLabel(undefined), '');
 });

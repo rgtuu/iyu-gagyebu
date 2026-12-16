@@ -139,9 +139,11 @@ var SCHEMA_ = {
   // 앱 설정. 한 줄에 하나 (key=quick: 빠른 버튼 목록 JSON, FR-S11). 없으면 서버가 처음 쓸 때 만든다.
   settings: ['key', 'value', 'updated_at'],
   // 주간 보고 (월~일). 한 주에 한 줄. 없으면 서버가 처음 쓸 때 만든다.
-  // by_category, check_items, settlements는 JSON 글자. 숫자는 서버가 기록에서 계산한다.
+  // by_category, check_items, settlements, rule_cats는 JSON 글자. 숫자는 서버가 기록에서 계산한다.
+  // source: 누가 썼나 (pc | cloud | rule, 빈칸은 cloud). rule_cats: 서버 규칙이 채운 기록 {id: 카테고리}.
+  // source와 rule_cats는 12월 16일에 붙은 칸이라 예전 탭에는 머리글이 없을 수 있다 (putReport가 채운다).
   reports: ['week', 'week_end', 'total', 'spend', 'settled', 'income', 'by_category', 'text', 'check_items',
-    'settlements', 'generated_at', 'updated_at']
+    'settlements', 'generated_at', 'updated_at', 'source', 'rule_cats']
 };
 
 // TRANSFER: 내 계좌 사이 이동. 소비에도 들어온 돈에도 넣지 않는다.
@@ -753,6 +755,7 @@ function actions_() {
     report_data: { need: 'report', run: actionReportData_ },
     report_categorize: { need: 'report', run: actionReportCategorize_ },
     report_save: { need: 'report', run: actionReportSave_ },
+    report_rule: { need: 'report', run: actionReportRule_ },
     report_get: { need: 'any', run: actionReportGet_ },
     report_token: { need: 'write', run: actionReportToken_ },
     // 웹 푸시 (70_push.js)
@@ -1271,6 +1274,29 @@ var MATCH_LOOKBACK_DAYS_ = 7;
 var MERCHANT_CAT_MAX_ = 300;
 var NONE_CAT_ = 'none';
 
+// 누가 쓴 보고인가 (FR-R22, 12월 16일). 높은 쪽만 낮은 쪽을 덮는다. 빈칸(예전 줄)은 cloud로 본다.
+var REPORT_SOURCE_RANK_ = { rule: 1, cloud: 2, pc: 3 };
+
+function reportSource_(row) {
+  var s = row && row.source;
+  return REPORT_SOURCE_RANK_[s] ? s : 'cloud';
+}
+
+function parseJsonObject_(s) {
+  if (!s) return {};
+  try { var v = JSON.parse(s); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch (e) { return {}; }
+}
+
+/** 서버 규칙이 채운 기록 중 아직 그대로인 것: id -> 규칙이 넣은 카테고리. 사용자가 고친 기록은 빠진다. */
+function ruleFilledIds_(reports) {
+  var ids = {};
+  reports.forEach(function (r) {
+    var m = parseJsonObject_(r.rule_cats);
+    Object.keys(m).forEach(function (id) { if (typeof m[id] === 'string') ids[id] = m[id]; });
+  });
+  return ids;
+}
+
 // ---- 카테고리 8개로 옮기기 ----
 
 /**
@@ -1510,8 +1536,14 @@ function actionReportData_(req, ctx) {
       var at = Date.parse(t.occurred_at);
       return reportTx_(t, { in_week: at >= startMs, user_settled: isUserSettled_(t) });
     });
+  var ruleIds = ruleFilledIds_(env.reports);
+  rows.forEach(function (o) {
+    // 서버 규칙이 넣고 아무도 안 고친 카테고리: Claude가 다시 묶어도 된다 (report_categorize가 받아 준다).
+    if (ruleIds[o.id] && ruleIds[o.id] === o.category_id) o.rule_cat = o.category_id;
+  });
   var prevStart = startMs - 7 * DAY_MS_;
   var prevReport = findReport_(env.reports, weekId_(prevStart));
+  var curReport = findReport_(env.reports, weekId_(startMs));
   return {
     ok: true,
     week: weekId_(startMs),
@@ -1524,6 +1556,7 @@ function actionReportData_(req, ctx) {
     previous_report: prevReport ? {
       text: prevReport.text, check_items: parseJsonList_(prevReport.check_items), settlements: parseJsonList_(prevReport.settlements)
     } : null,
+    report_source: curReport ? reportSource_(curReport) : null,
     transactions: rows
   };
 }
@@ -1531,9 +1564,11 @@ function actionReportData_(req, ctx) {
 /**
  * report_categorize (쓰기 또는 보고 토큰): 카테고리를 한 요청으로 한꺼번에 쓴다 (잠금을 한 번만 잡으려고).
  * { items: [{ id, category_id }] } -> { applied, results: [{ id, result, category_id? }] }
- * result: set | already_set | not_found | not_spending | bad_category.
+ * result: set | replaced_rule | already_set | not_found | not_spending | bad_category | duplicate.
  * 카테고리가 빈 결제와 환불만 쓴다. 사용자가 고친 카테고리와 정산은 건드리지 않는다.
  * 사용자가 기억시킨 가게면 그 카테고리가 이긴다.
+ * 서버 규칙이 넣고 아무도 안 고친 카테고리는 다시 쓸 수 있다 (FR-R24). 규칙과 다르게 묶으면
+ * 그 가게를 기억해 다음 서버 규칙 보고가 나아지게 한다 (learned에 적는다).
  */
 function actionReportCategorize_(req, ctx) {
   var items = req.items;
@@ -1543,7 +1578,9 @@ function actionReportCategorize_(req, ctx) {
   var stamp = kstIso_(ctx.now(), true);
   var results = [];
   var changed = [];
+  var learned = [];
   var seen = {};
+  var ruleIds = ruleFilledIds_(env.reports);
   for (var i = 0; i < items.length; i++) {
     var it = items[i];
     if (!it || typeof it.id !== 'string' || typeof it.category_id !== 'string') return fail_('bad_items');
@@ -1554,18 +1591,33 @@ function actionReportCategorize_(req, ctx) {
     var tx = repo.findTransactionById(id);
     if (!tx || tx.deleted) { results.push({ id: id, result: 'not_found' }); continue; }
     if (tx.kind !== 'PAYMENT' && tx.kind !== 'REFUND') { results.push({ id: id, result: 'not_spending' }); continue; }
-    if (tx.category_id) { results.push({ id: id, result: 'already_set', category_id: tx.category_id }); continue; }
-    var remembered = env.merchantCats[String(tx.merchant || '').trim()];
-    tx.category_id = remembered && env.activeIds[remembered] ? remembered : it.category_id;
+    var merchant = String(tx.merchant || '').trim();
+    var remembered = env.merchantCats[merchant];
+    var want = remembered && env.activeIds[remembered] ? remembered : it.category_id;
+    var fromRule = Boolean(tx.category_id) && ruleIds[id] === tx.category_id;
+    if (tx.category_id && (!fromRule || tx.category_id === want)) {
+      results.push({ id: id, result: 'already_set', category_id: tx.category_id });
+      continue;
+    }
+    tx.category_id = want;
     tx.updated_at = stamp;
     changed.push(tx);
-    results.push({ id: id, result: 'set', category_id: tx.category_id });
+    results.push({ id: id, result: fromRule ? 'replaced_rule' : 'set', category_id: want });
+    if (fromRule && merchant && !remembered) {
+      env.merchantCats[merchant] = want;
+      learned.push({ merchant: merchant, category_id: want });
+    }
   }
   if (changed.length) {
     if (repo.updateTransactions) repo.updateTransactions(changed);
     else changed.forEach(function (t) { repo.updateTransaction(t); });
   }
-  return { ok: true, applied: changed.length, results: results };
+  // 같은 가게가 여러 번이면 마지막 것만 기억한다.
+  var lastByMerchant = {};
+  learned.forEach(function (l) { lastByMerchant[l.merchant] = l.category_id; });
+  Object.keys(lastByMerchant).forEach(function (m) { rememberMerchant_(repo, m, lastByMerchant[m], ctx.now()); });
+  learned = Object.keys(lastByMerchant).map(function (m) { return { merchant: m, category_id: lastByMerchant[m] }; });
+  return { ok: true, applied: changed.length, results: results, learned: learned };
 }
 
 function reportRow_(w, extra, prev, stamp) {
@@ -1574,7 +1626,9 @@ function reportRow_(w, extra, prev, stamp) {
     by_category: JSON.stringify(w.by_category.map(function (c) { return { id: c.id, name: c.name, amount: c.amount }; })),
     text: extra.text, check_items: extra.check_items, settlements: extra.settlements,
     generated_at: prev && prev.generated_at ? prev.generated_at : stamp,
-    updated_at: stamp
+    updated_at: stamp,
+    source: extra.source || (prev ? reportSource_(prev) : 'cloud'),
+    rule_cats: extra.rule_cats !== undefined ? extra.rule_cats : (prev ? prev.rule_cats || '' : '')
   };
 }
 
@@ -1583,14 +1637,16 @@ function reportOut_(row) {
   return {
     week: row.week, week_end: row.week_end, total: row.total, spend: row.spend, settled: row.settled, income: row.income,
     by_category: parseJsonList_(row.by_category), text: row.text, check_items: parseJsonList_(row.check_items),
-    settlements: parseJsonList_(row.settlements), generated_at: row.generated_at, updated_at: row.updated_at
+    settlements: parseJsonList_(row.settlements), generated_at: row.generated_at, updated_at: row.updated_at,
+    source: reportSource_(row)
   };
 }
 
 /**
  * report_save (쓰기 또는 보고 토큰): 그 주 보고를 쓴다. 숫자는 서버가 기록에서 다시 계산한다.
- * { week?, text, check_items: [글자], settlements: [{ deposit_id, category_id? }] } -> { report, previous_refreshed }
- * 같은 주를 다시 쓰면 글과 정산을 바꾼다. 지난주 줄이 있으면 숫자를 다시 계산해 늦게 온 결제를 반영한다 (글은 그대로).
+ * { week?, text, check_items: [글자], settlements: [{ deposit_id, category_id? }], source?: 'pc' | 'cloud' (기본 cloud) }
+ *   -> { report, previous_refreshed, replaced? (덮어쓴 보고의 출처) }
+ * 같은 주를 다시 쓰면 글과 정산을 바꾼다. 더 높은 출처가 이미 쓴 주는 bad: better_report_exists (FR-R22). 지난주 줄이 있으면 숫자를 다시 계산해 늦게 온 결제를 반영한다 (글은 그대로).
  */
 function actionReportSave_(req, ctx) {
   var startMs = requestWeek_(req, ctx);
@@ -1604,7 +1660,19 @@ function actionReportSave_(req, ctx) {
   }
   var settles = req.settlements === undefined ? [] : req.settlements;
   if (!Array.isArray(settles) || settles.length > REPORT_SETTLE_MAX_) return fail_('bad_settlements');
+  var source = req.source === undefined || req.source === null || req.source === '' ? 'cloud' : req.source;
+  if (source !== 'pc' && source !== 'cloud') return fail_('bad_source');
+  return saveReport_(ctx, startMs, { text: text, checks: checks, settles: settles, source: source });
+}
 
+/**
+ * 보고 한 주를 저장한다 (report_save와 서버 규칙 보고가 같이 쓴다).
+ * opt: { text, checks, settles, source: pc|cloud|rule, rule_cats?: {id: 카테고리} }
+ */
+function saveReport_(ctx, startMs, opt) {
+  var text = opt.text;
+  var checks = opt.checks;
+  var settles = opt.settles;
   var repo = ctx.repo;
   var env0 = reportEnv_(repo);
   var endMs = startMs + 7 * DAY_MS_;
@@ -1627,7 +1695,15 @@ function actionReportSave_(req, ctx) {
   var id = weekId_(startMs);
   var stamp = kstIso_(ctx.now(), true);
   var prevRow = findReport_(env0.reports, id);
-  var extra = { text: text, check_items: JSON.stringify(checks), settlements: JSON.stringify(clean) };
+  var prevSource = prevRow ? reportSource_(prevRow) : null;
+  if (prevRow && REPORT_SOURCE_RANK_[prevSource] > REPORT_SOURCE_RANK_[opt.source]) {
+    return { ok: false, error: 'better_report_exists', source: prevSource };
+  }
+  var extra = {
+    text: text, check_items: JSON.stringify(checks), settlements: JSON.stringify(clean), source: opt.source,
+    // 규칙 보고를 Claude 보고로 덮으면 규칙 표시는 지운다 (그 사이 Claude가 다시 묶었다).
+    rule_cats: opt.source === 'rule' ? JSON.stringify(opt.rule_cats || {}) : ''
+  };
   // 새 정산을 넣은 상태로 다시 계산한다.
   var reports = env0.reports.filter(function (r) { return r.week !== id; }).concat([{ week: id, settlements: extra.settlements }]);
   var env = reportEnv_(repo, reports);
@@ -1640,20 +1716,23 @@ function actionReportSave_(req, ctx) {
   var last = findReport_(env0.reports, lastId);
   if (last) {
     var lastRow = reportRow_(computeWeek_(all, startMs - 7 * DAY_MS_, env),
-      { text: last.text, check_items: last.check_items, settlements: last.settlements }, last, stamp);
+      { text: last.text, check_items: last.check_items, settlements: last.settlements, source: reportSource_(last), rule_cats: last.rule_cats || '' }, last, stamp);
     repo.putReport(lastRow);
     refreshed = true;
   }
   // 보고가 저장되면 알림 (같은 주는 한 번). 실패해도 보고는 그대로다.
   try { onReportSavedForPush_(ctx, id); } catch (e) { console.error('push queue: ' + e); }
-  return { ok: true, report: reportOut_(row), previous_refreshed: refreshed };
+  var out = { ok: true, report: reportOut_(row), previous_refreshed: refreshed };
+  if (prevRow) out.replaced = prevSource;
+  return out;
 }
 
 /**
  * report_get (세 토큰 모두): 앱 보고 화면.
  * { weeks? (1~12, 기본 5), week? } ->
- *   { categories, weeks: [{ week, week_end, total, spend, settled, income, has_report }] (오래된 주부터),
- *     detail: { 그 주 숫자, by_category, report: { text, check_items, generated_at } | null, transactions } }
+ *   { categories, weeks: [{ week, week_end, total, spend, settled, income, has_report, source }] (오래된 주부터),
+ *     detail: { 그 주 숫자, by_category, report: { text, check_items, generated_at, source } | null, transactions } }
+ * source: pc | cloud | rule (보고가 없으면 null).
  * 숫자는 언제나 지금 기록으로 다시 계산한다.
  */
 function actionReportGet_(req, ctx) {
@@ -1669,11 +1748,12 @@ function actionReportGet_(req, ctx) {
   for (var i = n - 1; i >= 0; i--) {
     var ws = cur - i * 7 * DAY_MS_;
     var w = computeWeek_(all, ws, env);
-    weeks.push({ week: w.week, week_end: w.week_end, total: w.total, spend: w.spend, settled: w.settled, income: w.income, has_report: Boolean(findReport_(env.reports, w.week)) });
+    var wr = findReport_(env.reports, w.week);
+    weeks.push({ week: w.week, week_end: w.week_end, total: w.total, spend: w.spend, settled: w.settled, income: w.income, has_report: Boolean(wr), source: wr ? reportSource_(wr) : null });
   }
   var detail = computeWeek_(all, startMs, env);
   var rep = findReport_(env.reports, detail.week);
-  detail.report = rep ? { text: rep.text, check_items: parseJsonList_(rep.check_items), generated_at: rep.generated_at } : null;
+  detail.report = rep ? { text: rep.text, check_items: parseJsonList_(rep.check_items), generated_at: rep.generated_at, source: reportSource_(rep) } : null;
   var endMs = startMs + 7 * DAY_MS_;
   detail.transactions = all.filter(function (t) {
     var at = Date.parse(t.occurred_at);
@@ -1699,6 +1779,213 @@ function actionReportToken_(req, ctx) {
   ctx.setReportToken(t);
   ctx.tokens.report = t;
   return { ok: true, token: t, created: true };
+}
+
+// ===== 65_report_rule.js =====
+
+/**
+ * 서버 규칙 보고 (FR-R21, 12월 16일 결정).
+ *
+ * 주간 보고는 세 곳이 차례로 맡는다. 서로 실패를 바로 알릴 수 없어서 시간으로 나눈다.
+ *   21:00 집 PC 예약 작업: Claude Code로 카테고리, 확인할 것, 정산을 정해 report_save(source=pc).
+ *         Claude Code만 실패하면 그 자리에서 report_rule을 부른다.
+ *   21:10 클라우드 루틴: 보고가 이미 있으면 아무것도 하지 않는다.
+ *   21:20부터 이 서버: 그 주 보고가 아직 없으면 규칙으로 카테고리를 채우고 숫자 보고를 쓴다.
+ * 집 PC가 꺼져 있었으면 켜진 뒤 Claude Code 보고로 덮어쓴다 (FR-R23). 그때 규칙이 틀린 가게는
+ * report_categorize가 가게 기억에 넣는다 (FR-R24).
+ *
+ * 규칙은 짐작이 쉬운 것만 묶는다: 가게 기억 → 구독 목록 → 가게 이름과 이유의 낱말. 모르면 미분류로 두고
+ * 「확인할 것」에 올린다 (틀린 카테고리보다 빈 칸이 낫다). 정산은 규칙으로 정하지 않는다.
+ */
+
+var RULE_START_MIN_ = 21 * 60 + 20; // 일요일 21:20 (한국 시각)
+var RULE_CHECK_LIST_MAX_ = 8;
+
+// 낱말 규칙. 가게 이름은 은행 문자에서 잘려 오므로 앞부분이나 일부로 맞춘다. 순서대로 처음 맞는 것.
+var RULE_WORDS_ = [
+  { cat: 'tobacco', words: ['담배', '전자담배', '아이코스', '릴하이브리드'] },
+  { cat: 'cafe', words: ['카페', '커피', '스타벅스', '메가엠지씨', '메가커피', '이디야', '투썸', '빽다방', '컴포즈', '할리스',
+    '폴바셋', '공차', '라떼', '아메리카노', '블루보틀', '더벤티', '매머드'] },
+  { cat: 'cvs', words: ['편의점', 'GS25', '지에스25', '씨유', '세븐일레븐', '코리아세븐', '이마트24', '미니스톱'] },
+  { cat: 'food', words: ['식당', '김밥', '국밥', '분식', '버거', '맥도날드', '롯데리아', '맘스터치', '서브웨이', '치킨',
+    '피자', '배달의민족', '우아한형제들', '요기요', '쿠팡이츠', '점심', '저녁', '아침', '식사', '밥', '떡볶이', '짜장', '도시락'] },
+  { cat: 'sub', words: ['넷플릭스', '유튜브', '멜론', '디즈니', '티빙', '왓챠', '스포티파이', '구독'] },
+  { cat: 'living', words: ['다이소', '이마트', '홈플러스', '롯데마트', '마트', '약국', '병원', '의원', '택시', '버스', '지하철',
+    '교통', '주유', '관리비', '통신', '세탁'] },
+  { cat: 'shop', words: ['쿠팡', '무신사', '올리브영', '지그재그', '에이블리', '29cm', '네이버페이'] }
+];
+
+/** 'CU' 처럼 짧은 영문은 낱말 일부로 맞추면 틀리기 쉬워 가게 이름 맨 앞에서만 본다. */
+var RULE_PREFIX_ = [{ cat: 'cvs', re: /^CU(\s|$|[^A-Za-z])/i }];
+
+/** 기록 한 건을 규칙으로 묶는다. 못 묶으면 ''. */
+function ruleCategory_(t, env) {
+  var merchant = String(t.merchant || '').trim();
+  var m = env.merchantCats[merchant];
+  if (m && env.activeIds[m]) return m;
+  var sub = subscriptionFor_(t);
+  if (sub && env.activeIds[sub.category_id]) return sub.category_id;
+  if (t.source === 'COUPANG' && env.activeIds.shop) return 'shop';
+  for (var p = 0; p < RULE_PREFIX_.length; p++) {
+    if (RULE_PREFIX_[p].re.test(merchant) && env.activeIds[RULE_PREFIX_[p].cat]) return RULE_PREFIX_[p].cat;
+  }
+  var hay = (merchant + ' ' + String(t.reason || '')).toUpperCase().replace(/\s+/g, '');
+  for (var i = 0; i < RULE_WORDS_.length; i++) {
+    var r = RULE_WORDS_[i];
+    if (!env.activeIds[r.cat]) continue;
+    for (var j = 0; j < r.words.length; j++) {
+      if (hay.indexOf(r.words[j].toUpperCase()) >= 0) return r.cat;
+    }
+  }
+  return '';
+}
+
+function wonText_(n) {
+  var v = Math.round(Number(n) || 0);
+  var s = String(Math.abs(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return (v < 0 ? '-' : '') + s + '원';
+}
+
+function shortTxLabel_(t) {
+  var p = kstParts_(Date.parse(t.occurred_at));
+  var who = String(t.merchant || '').trim() || '가게 모름';
+  return p.mo + '/' + p.d + ' ' + who + ' ' + wonText_(t.amount);
+}
+
+/** 규칙 보고의 글. 숫자만 짧게. */
+function ruleReportText_(w, prev) {
+  var lines = ['Claude가 이번 주 보고를 쓰지 못해 서버가 숫자만 정리했습니다.'];
+  var diff = w.total - prev.total;
+  var cmp = diff === 0 ? '지난주와 같습니다' : '지난주보다 ' + wonText_(Math.abs(diff)) + (diff > 0 ? ' 많습니다' : ' 적습니다');
+  lines.push('이번 주에 ' + wonText_(w.total) + '을 썼고 ' + cmp + '.');
+  var top = (w.by_category || []).filter(function (c) { return c.amount > 0 && c.id !== NONE_CAT_; })[0];
+  if (top) lines.push('가장 많이 쓴 곳은 ' + top.name + ' ' + wonText_(top.amount) + '입니다.');
+  if (w.income > 0) lines.push('들어온 돈은 ' + wonText_(w.income) + '입니다.');
+  return lines.join(' ');
+}
+
+/** 규칙 보고의 「확인할 것」. */
+function ruleCheckItems_(weekTxs, unknown) {
+  var items = [];
+  var noReason = weekTxs.filter(function (t) { return t.kind === 'PAYMENT' && !String(t.reason || '').trim() && t.status !== 'DONE'; });
+  noReason.slice(0, RULE_CHECK_LIST_MAX_).forEach(function (t) { items.push(shortTxLabel_(t) + ': 이유가 비었습니다'); });
+  if (noReason.length > RULE_CHECK_LIST_MAX_) items.push('이유가 빈 결제가 ' + (noReason.length - RULE_CHECK_LIST_MAX_) + '건 더 있습니다');
+  unknown.slice(0, RULE_CHECK_LIST_MAX_).forEach(function (t) { items.push(shortTxLabel_(t) + ': 카테고리를 정하지 못했습니다'); });
+  if (unknown.length > RULE_CHECK_LIST_MAX_) items.push('카테고리를 못 정한 결제가 ' + (unknown.length - RULE_CHECK_LIST_MAX_) + '건 더 있습니다');
+  var deposits = weekTxs.filter(function (t) { return t.kind === 'DEPOSIT' && !isUserSettled_(t); });
+  deposits.slice(0, RULE_CHECK_LIST_MAX_).forEach(function (t) { items.push(shortTxLabel_(t) + ' 입금: 정산인지 확인해 주세요'); });
+  return items.slice(0, REPORT_CHECK_MAX_).map(function (s) { return s.slice(0, REPORT_CHECK_ITEM_MAX_); });
+}
+
+/**
+ * 그 주를 규칙으로 묶으면 어떻게 되는지 계산만 한다 (시트는 고치지 않는다).
+ * 이미 카테고리가 있는 기록은 그대로 두고, 빈 결제와 환불만 규칙으로 채운 사본으로 숫자와 글을 만든다.
+ */
+function planRuleReport_(ctx, startMs, env) {
+  var endMs = startMs + 7 * DAY_MS_;
+  var all = liveTransactions_(ctx.repo);
+  var picks = {};
+  var unknown = [];
+  var weekTxs = all.filter(function (t) {
+    var at = Date.parse(t.occurred_at);
+    return !isNaN(at) && at >= startMs && at < endMs;
+  }).sort(function (a, b) { return Date.parse(a.occurred_at) - Date.parse(b.occurred_at); });
+  weekTxs.forEach(function (t) {
+    if ((t.kind !== 'PAYMENT' && t.kind !== 'REFUND') || t.category_id) return;
+    var c = ruleCategory_(t, env);
+    if (c) picks[t.id] = c; else unknown.push(t);
+  });
+  var filled = all.map(function (t) {
+    if (!picks[t.id]) return t;
+    var o = {};
+    Object.keys(t).forEach(function (k) { o[k] = t[k]; });
+    o.category_id = picks[t.id];
+    return o;
+  });
+  var w = computeWeek_(filled, startMs, env);
+  var prev = computeWeek_(filled, startMs - 7 * DAY_MS_, env);
+  return {
+    picks: picks, unknown: unknown, weekTxs: weekTxs, week: w,
+    text: ruleReportText_(w, prev), checks: ruleCheckItems_(weekTxs, unknown)
+  };
+}
+
+/**
+ * 그 주의 서버 규칙 보고를 쓴다. 보고가 이미 있으면(누가 썼든) 아무것도 하지 않는다.
+ * -> { ok, ran: false, source } | { ok, ran: true, categorized, unknown, report }
+ */
+function runRuleReport_(ctx, startMs) {
+  var repo = ctx.repo;
+  var env = reportEnv_(repo);
+  var id = weekId_(startMs);
+  var existing = findReport_(env.reports, id);
+  if (existing) return { ok: true, ran: false, week: id, source: reportSource_(existing) };
+  var plan = planRuleReport_(ctx, startMs, env);
+  var stamp = kstIso_(ctx.now(), true);
+  var changed = plan.weekTxs.filter(function (t) { return plan.picks[t.id]; });
+  changed.forEach(function (t) { t.category_id = plan.picks[t.id]; t.updated_at = stamp; });
+  if (changed.length) {
+    if (repo.updateTransactions) repo.updateTransactions(changed);
+    else changed.forEach(function (t) { repo.updateTransaction(t); });
+  }
+  var res = saveReport_(ctx, startMs, { text: plan.text, checks: plan.checks, settles: [], source: 'rule', rule_cats: plan.picks });
+  if (!res.ok) return res;
+  return { ok: true, ran: true, week: id, categorized: changed.length, unknown: plan.unknown.length, report: res.report };
+}
+
+/**
+ * 미리 보기: 보고가 이미 있어도 규칙 보고를 계산만 해서 돌려준다. 시트와 기록은 그대로다.
+ * Claude 보고와 나란히 놓고 무엇을 고칠지 정하는 데 쓴다.
+ */
+function previewRuleReport_(ctx, startMs) {
+  var env = reportEnv_(ctx.repo);
+  var existing = findReport_(env.reports, weekId_(startMs));
+  var plan = planRuleReport_(ctx, startMs, env);
+  var w = plan.week;
+  return {
+    ok: true, preview: true, week: w.week, week_end: w.week_end,
+    existing_source: existing ? reportSource_(existing) : null,
+    total: w.total, spend: w.spend, settled: w.settled, income: w.income,
+    by_category: w.by_category.filter(function (c) { return c.amount !== 0; }),
+    text: plan.text, check_items: plan.checks,
+    picks: plan.weekTxs.filter(function (t) { return plan.picks[t.id]; }).map(function (t) {
+      return { id: t.id, occurred_at: t.occurred_at, merchant: t.merchant, reason: t.reason, amount: t.amount, category_id: plan.picks[t.id] };
+    }),
+    unknown: plan.unknown.map(function (t) {
+      return { id: t.id, occurred_at: t.occurred_at, merchant: t.merchant, reason: t.reason, amount: t.amount };
+    })
+  };
+}
+
+/**
+ * report_rule (쓰기 또는 보고 토큰): 집 PC에서 Claude Code만 실패했을 때 바로 부른다.
+ * { week?, preview? } -> { ran: false, source } (이미 보고가 있음) | { ran: true, categorized, unknown, report }
+ * preview: true면 아무것도 쓰지 않고 계산만 (previewRuleReport_ 참고).
+ */
+function actionReportRule_(req, ctx) {
+  var startMs = requestWeek_(req, ctx);
+  if (isNaN(startMs)) return fail_('bad_week');
+  if (req.preview !== undefined && typeof req.preview !== 'boolean') return fail_('bad_request');
+  if (req.preview) return previewRuleReport_(ctx, startMs);
+  return runRuleReport_(ctx, startMs);
+}
+
+/**
+ * 10분마다 불린다. 일요일 21:20 ~ 24:00에는 이번 주, 월요일에는 지난주(일요일에 못 쓴 경우) 보고가
+ * 없을 때만 규칙 보고를 쓴다. 그 밖의 시간이나 보고가 있으면 { ok, ran: false }.
+ */
+function reportFallbackTick_(ctx) {
+  var now = ctx.now();
+  var p = kstParts_(now);
+  var dow = new Date(Date.UTC(p.y, p.mo - 1, p.d)).getUTCDay(); // 0 = 일요일
+  var cur = weekStartMs_(now);
+  var target;
+  if (dow === 0 && p.h * 60 + p.mi >= RULE_START_MIN_) target = cur;
+  else if (dow === 1) target = cur - 7 * DAY_MS_;
+  else return { ok: true, ran: false };
+  var reports = safeReports_(ctx.repo);
+  if (findReport_(reports, weekId_(target))) return { ok: true, ran: false };
+  return runRuleReport_(ctx, target);
 }
 
 // ===== 70_push.js =====
@@ -2385,6 +2672,9 @@ SheetRepo_.prototype.listReports = function () {
 };
 SheetRepo_.prototype.putReport = function (obj) {
   var sh = this.lazySheet_('reports', true);
+  // 나중에 붙은 칸(source, rule_cats)의 머리글이 없으면 채운다.
+  var cols = SCHEMA_.reports;
+  if (sh.getLastColumn() < cols.length) sh.getRange(1, 1, 1, cols.length).setNumberFormat('@').setValues([cols]);
   var row = this.findRow_('reports', 'week', obj.week);
   this.writeRow_('reports', row || sh.getLastRow() + 1, obj);
 };
@@ -2626,6 +2916,8 @@ function pollCoupangMail() {
   var last = Number(props.getProperty(COUPANG_MAIL_PROP_)) || (nowSec - COUPANG_MAIL_FIRST_SEC_);
   var q = COUPANG_MAIL_QUERY_ + ' after:' + (last - COUPANG_MAIL_OVERLAP_SEC_);
   var ctx = buildCtx_();
+  // 일요일 21:20부터: 이번 주 보고가 없으면 서버 규칙 보고를 쓴다 (FR-R21). 10분 트리거에 얹어 새 트리거가 필요 없다.
+  weeklyReportFallbackWith_(ctx);
   // 구독 규칙이 생기기 전에 들어온 기록을 고친다 (FR-H12). 고칠 것이 없으면 읽기만 한다.
   safeRun_(function () { return runLocked_(ctx, function () { healSubscriptions_(ctx); return { ok: true }; }); });
   var pageToken = null;
@@ -2694,6 +2986,22 @@ function decodeGmailPart_(part) {
   } catch (e) {
     return Utilities.newBlob(bytes).getDataAsString('UTF-8');
   }
+}
+
+// ---- 주간 보고 대비 (FR-R21) ----
+
+/** 편집기에서 직접 돌려 볼 수도 있다. 보고가 이미 있거나 시간이 아니면 아무것도 하지 않는다. */
+function weeklyReportFallback() {
+  return weeklyReportFallbackWith_(buildCtx_());
+}
+
+function weeklyReportFallbackWith_(ctx) {
+  var res = safeRun_(function () { return runLocked_(ctx, function () { return reportFallbackTick_(ctx); }); });
+  runAfterJobs_(ctx); // 알림 전송은 잠금을 푼 뒤
+  ctx.afterJobs = [];
+  if (res && res.ran) console.log('weekly report fallback: ' + JSON.stringify(res));
+  if (res && res.ok === false) console.error('weekly report fallback: ' + res.error);
+  return res;
 }
 
 // ---- 웹 푸시 트리거 (FR-I14, FR-I16). 시간 트리거는 정한 시각 앞뒤 15분 안에 돈다 ----

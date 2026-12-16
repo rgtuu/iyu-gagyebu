@@ -1,0 +1,204 @@
+/**
+ * 서버 규칙 보고 (FR-R21, 12월 16일 결정).
+ *
+ * 주간 보고는 세 곳이 차례로 맡는다. 서로 실패를 바로 알릴 수 없어서 시간으로 나눈다.
+ *   21:00 집 PC 예약 작업: Claude Code로 카테고리, 확인할 것, 정산을 정해 report_save(source=pc).
+ *         Claude Code만 실패하면 그 자리에서 report_rule을 부른다.
+ *   21:10 클라우드 루틴: 보고가 이미 있으면 아무것도 하지 않는다.
+ *   21:20부터 이 서버: 그 주 보고가 아직 없으면 규칙으로 카테고리를 채우고 숫자 보고를 쓴다.
+ * 집 PC가 꺼져 있었으면 켜진 뒤 Claude Code 보고로 덮어쓴다 (FR-R23). 그때 규칙이 틀린 가게는
+ * report_categorize가 가게 기억에 넣는다 (FR-R24).
+ *
+ * 규칙은 짐작이 쉬운 것만 묶는다: 가게 기억 → 구독 목록 → 가게 이름과 이유의 낱말. 모르면 미분류로 두고
+ * 「확인할 것」에 올린다 (틀린 카테고리보다 빈 칸이 낫다). 정산은 규칙으로 정하지 않는다.
+ */
+
+var RULE_START_MIN_ = 21 * 60 + 20; // 일요일 21:20 (한국 시각)
+var RULE_CHECK_LIST_MAX_ = 8;
+
+// 낱말 규칙. 가게 이름은 은행 문자에서 잘려 오므로 앞부분이나 일부로 맞춘다. 순서대로 처음 맞는 것.
+var RULE_WORDS_ = [
+  { cat: 'tobacco', words: ['담배', '전자담배', '아이코스', '릴하이브리드'] },
+  { cat: 'cafe', words: ['카페', '커피', '스타벅스', '메가엠지씨', '메가커피', '이디야', '투썸', '빽다방', '컴포즈', '할리스',
+    '폴바셋', '공차', '라떼', '아메리카노', '블루보틀', '더벤티', '매머드'] },
+  { cat: 'cvs', words: ['편의점', 'GS25', '지에스25', '씨유', '세븐일레븐', '코리아세븐', '이마트24', '미니스톱'] },
+  { cat: 'food', words: ['식당', '김밥', '국밥', '분식', '버거', '맥도날드', '롯데리아', '맘스터치', '서브웨이', '치킨',
+    '피자', '배달의민족', '우아한형제들', '요기요', '쿠팡이츠', '점심', '저녁', '아침', '식사', '밥', '떡볶이', '짜장', '도시락'] },
+  { cat: 'sub', words: ['넷플릭스', '유튜브', '멜론', '디즈니', '티빙', '왓챠', '스포티파이', '구독'] },
+  { cat: 'living', words: ['다이소', '이마트', '홈플러스', '롯데마트', '마트', '약국', '병원', '의원', '택시', '버스', '지하철',
+    '교통', '주유', '관리비', '통신', '세탁'] },
+  { cat: 'shop', words: ['쿠팡', '무신사', '올리브영', '지그재그', '에이블리', '29cm', '네이버페이'] }
+];
+
+/** 'CU' 처럼 짧은 영문은 낱말 일부로 맞추면 틀리기 쉬워 가게 이름 맨 앞에서만 본다. */
+var RULE_PREFIX_ = [{ cat: 'cvs', re: /^CU(\s|$|[^A-Za-z])/i }];
+
+/** 기록 한 건을 규칙으로 묶는다. 못 묶으면 ''. */
+function ruleCategory_(t, env) {
+  var merchant = String(t.merchant || '').trim();
+  var m = env.merchantCats[merchant];
+  if (m && env.activeIds[m]) return m;
+  var sub = subscriptionFor_(t);
+  if (sub && env.activeIds[sub.category_id]) return sub.category_id;
+  if (t.source === 'COUPANG' && env.activeIds.shop) return 'shop';
+  for (var p = 0; p < RULE_PREFIX_.length; p++) {
+    if (RULE_PREFIX_[p].re.test(merchant) && env.activeIds[RULE_PREFIX_[p].cat]) return RULE_PREFIX_[p].cat;
+  }
+  var hay = (merchant + ' ' + String(t.reason || '')).toUpperCase().replace(/\s+/g, '');
+  for (var i = 0; i < RULE_WORDS_.length; i++) {
+    var r = RULE_WORDS_[i];
+    if (!env.activeIds[r.cat]) continue;
+    for (var j = 0; j < r.words.length; j++) {
+      if (hay.indexOf(r.words[j].toUpperCase()) >= 0) return r.cat;
+    }
+  }
+  return '';
+}
+
+function wonText_(n) {
+  var v = Math.round(Number(n) || 0);
+  var s = String(Math.abs(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return (v < 0 ? '-' : '') + s + '원';
+}
+
+function shortTxLabel_(t) {
+  var p = kstParts_(Date.parse(t.occurred_at));
+  var who = String(t.merchant || '').trim() || '가게 모름';
+  return p.mo + '/' + p.d + ' ' + who + ' ' + wonText_(t.amount);
+}
+
+/** 규칙 보고의 글. 숫자만 짧게. */
+function ruleReportText_(w, prev) {
+  var lines = ['Claude가 이번 주 보고를 쓰지 못해 서버가 숫자만 정리했습니다.'];
+  var diff = w.total - prev.total;
+  var cmp = diff === 0 ? '지난주와 같습니다' : '지난주보다 ' + wonText_(Math.abs(diff)) + (diff > 0 ? ' 많습니다' : ' 적습니다');
+  lines.push('이번 주에 ' + wonText_(w.total) + '을 썼고 ' + cmp + '.');
+  var top = (w.by_category || []).filter(function (c) { return c.amount > 0 && c.id !== NONE_CAT_; })[0];
+  if (top) lines.push('가장 많이 쓴 곳은 ' + top.name + ' ' + wonText_(top.amount) + '입니다.');
+  if (w.income > 0) lines.push('들어온 돈은 ' + wonText_(w.income) + '입니다.');
+  return lines.join(' ');
+}
+
+/** 규칙 보고의 「확인할 것」. */
+function ruleCheckItems_(weekTxs, unknown) {
+  var items = [];
+  var noReason = weekTxs.filter(function (t) { return t.kind === 'PAYMENT' && !String(t.reason || '').trim() && t.status !== 'DONE'; });
+  noReason.slice(0, RULE_CHECK_LIST_MAX_).forEach(function (t) { items.push(shortTxLabel_(t) + ': 이유가 비었습니다'); });
+  if (noReason.length > RULE_CHECK_LIST_MAX_) items.push('이유가 빈 결제가 ' + (noReason.length - RULE_CHECK_LIST_MAX_) + '건 더 있습니다');
+  unknown.slice(0, RULE_CHECK_LIST_MAX_).forEach(function (t) { items.push(shortTxLabel_(t) + ': 카테고리를 정하지 못했습니다'); });
+  if (unknown.length > RULE_CHECK_LIST_MAX_) items.push('카테고리를 못 정한 결제가 ' + (unknown.length - RULE_CHECK_LIST_MAX_) + '건 더 있습니다');
+  var deposits = weekTxs.filter(function (t) { return t.kind === 'DEPOSIT' && !isUserSettled_(t); });
+  deposits.slice(0, RULE_CHECK_LIST_MAX_).forEach(function (t) { items.push(shortTxLabel_(t) + ' 입금: 정산인지 확인해 주세요'); });
+  return items.slice(0, REPORT_CHECK_MAX_).map(function (s) { return s.slice(0, REPORT_CHECK_ITEM_MAX_); });
+}
+
+/**
+ * 그 주를 규칙으로 묶으면 어떻게 되는지 계산만 한다 (시트는 고치지 않는다).
+ * 이미 카테고리가 있는 기록은 그대로 두고, 빈 결제와 환불만 규칙으로 채운 사본으로 숫자와 글을 만든다.
+ */
+function planRuleReport_(ctx, startMs, env) {
+  var endMs = startMs + 7 * DAY_MS_;
+  var all = liveTransactions_(ctx.repo);
+  var picks = {};
+  var unknown = [];
+  var weekTxs = all.filter(function (t) {
+    var at = Date.parse(t.occurred_at);
+    return !isNaN(at) && at >= startMs && at < endMs;
+  }).sort(function (a, b) { return Date.parse(a.occurred_at) - Date.parse(b.occurred_at); });
+  weekTxs.forEach(function (t) {
+    if ((t.kind !== 'PAYMENT' && t.kind !== 'REFUND') || t.category_id) return;
+    var c = ruleCategory_(t, env);
+    if (c) picks[t.id] = c; else unknown.push(t);
+  });
+  var filled = all.map(function (t) {
+    if (!picks[t.id]) return t;
+    var o = {};
+    Object.keys(t).forEach(function (k) { o[k] = t[k]; });
+    o.category_id = picks[t.id];
+    return o;
+  });
+  var w = computeWeek_(filled, startMs, env);
+  var prev = computeWeek_(filled, startMs - 7 * DAY_MS_, env);
+  return {
+    picks: picks, unknown: unknown, weekTxs: weekTxs, week: w,
+    text: ruleReportText_(w, prev), checks: ruleCheckItems_(weekTxs, unknown)
+  };
+}
+
+/**
+ * 그 주의 서버 규칙 보고를 쓴다. 보고가 이미 있으면(누가 썼든) 아무것도 하지 않는다.
+ * -> { ok, ran: false, source } | { ok, ran: true, categorized, unknown, report }
+ */
+function runRuleReport_(ctx, startMs) {
+  var repo = ctx.repo;
+  var env = reportEnv_(repo);
+  var id = weekId_(startMs);
+  var existing = findReport_(env.reports, id);
+  if (existing) return { ok: true, ran: false, week: id, source: reportSource_(existing) };
+  var plan = planRuleReport_(ctx, startMs, env);
+  var stamp = kstIso_(ctx.now(), true);
+  var changed = plan.weekTxs.filter(function (t) { return plan.picks[t.id]; });
+  changed.forEach(function (t) { t.category_id = plan.picks[t.id]; t.updated_at = stamp; });
+  if (changed.length) {
+    if (repo.updateTransactions) repo.updateTransactions(changed);
+    else changed.forEach(function (t) { repo.updateTransaction(t); });
+  }
+  var res = saveReport_(ctx, startMs, { text: plan.text, checks: plan.checks, settles: [], source: 'rule', rule_cats: plan.picks });
+  if (!res.ok) return res;
+  return { ok: true, ran: true, week: id, categorized: changed.length, unknown: plan.unknown.length, report: res.report };
+}
+
+/**
+ * 미리 보기: 보고가 이미 있어도 규칙 보고를 계산만 해서 돌려준다. 시트와 기록은 그대로다.
+ * Claude 보고와 나란히 놓고 무엇을 고칠지 정하는 데 쓴다.
+ */
+function previewRuleReport_(ctx, startMs) {
+  var env = reportEnv_(ctx.repo);
+  var existing = findReport_(env.reports, weekId_(startMs));
+  var plan = planRuleReport_(ctx, startMs, env);
+  var w = plan.week;
+  return {
+    ok: true, preview: true, week: w.week, week_end: w.week_end,
+    existing_source: existing ? reportSource_(existing) : null,
+    total: w.total, spend: w.spend, settled: w.settled, income: w.income,
+    by_category: w.by_category.filter(function (c) { return c.amount !== 0; }),
+    text: plan.text, check_items: plan.checks,
+    picks: plan.weekTxs.filter(function (t) { return plan.picks[t.id]; }).map(function (t) {
+      return { id: t.id, occurred_at: t.occurred_at, merchant: t.merchant, reason: t.reason, amount: t.amount, category_id: plan.picks[t.id] };
+    }),
+    unknown: plan.unknown.map(function (t) {
+      return { id: t.id, occurred_at: t.occurred_at, merchant: t.merchant, reason: t.reason, amount: t.amount };
+    })
+  };
+}
+
+/**
+ * report_rule (쓰기 또는 보고 토큰): 집 PC에서 Claude Code만 실패했을 때 바로 부른다.
+ * { week?, preview? } -> { ran: false, source } (이미 보고가 있음) | { ran: true, categorized, unknown, report }
+ * preview: true면 아무것도 쓰지 않고 계산만 (previewRuleReport_ 참고).
+ */
+function actionReportRule_(req, ctx) {
+  var startMs = requestWeek_(req, ctx);
+  if (isNaN(startMs)) return fail_('bad_week');
+  if (req.preview !== undefined && typeof req.preview !== 'boolean') return fail_('bad_request');
+  if (req.preview) return previewRuleReport_(ctx, startMs);
+  return runRuleReport_(ctx, startMs);
+}
+
+/**
+ * 10분마다 불린다. 일요일 21:20 ~ 24:00에는 이번 주, 월요일에는 지난주(일요일에 못 쓴 경우) 보고가
+ * 없을 때만 규칙 보고를 쓴다. 그 밖의 시간이나 보고가 있으면 { ok, ran: false }.
+ */
+function reportFallbackTick_(ctx) {
+  var now = ctx.now();
+  var p = kstParts_(now);
+  var dow = new Date(Date.UTC(p.y, p.mo - 1, p.d)).getUTCDay(); // 0 = 일요일
+  var cur = weekStartMs_(now);
+  var target;
+  if (dow === 0 && p.h * 60 + p.mi >= RULE_START_MIN_) target = cur;
+  else if (dow === 1) target = cur - 7 * DAY_MS_;
+  else return { ok: true, ran: false };
+  var reports = safeReports_(ctx.repo);
+  if (findReport_(reports, weekId_(target))) return { ok: true, ran: false };
+  return runRuleReport_(ctx, target);
+}

@@ -159,10 +159,11 @@ export function weekLabel(w) {
   return w ? `${shortDay(w.week)} ~ ${shortDay(w.week_end)}` : '';
 }
 
-/**
- * 막대 길이 (0~100). 가장 큰 값이 100. 음수(환불이 더 큰 주)와 0은 0.
- * 0보다 크면 너무 짧아 안 보이지 않게 최소 2.
- */
+// 보고 쓴 곳 (FR-R22)
+const REPORT_BY = { pc: 'Claude (집 PC)', cloud: 'Claude (클라우드)', rule: '서버 규칙 (숫자만)' };
+export const reportSourceLabel = (s) => (Object.hasOwn(REPORT_BY, s) ? REPORT_BY[s] : '');
+
+/** 막대 길이 0~100. 가장 큰 값이 100, 0 이하는 0, 그 밖은 최소 2. */
 export function barPercents(values) {
   const max = Math.max(0, ...values.map((v) => Number(v) || 0));
   return values.map((v) => {

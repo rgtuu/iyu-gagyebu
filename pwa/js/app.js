@@ -6,7 +6,7 @@ import {
   SOURCE_LABEL, QUICK_ICONS, QUICK_MAX, QUICK_REASON_MAX, quickIcon, normalizeQuick, moveItem, sameQuick, quickSyncPlan,
   RETRY_CODES, needsAmountCheck, needsAmount, isTopupCandidate,
   applyQueue, nextPendingId, parseRoute, flushQueue, newClientId,
-  SETTLE, isSettled, serverHas, transferUndoKind, isIncoming, shortDay, weekLabel, barPercents,
+  SETTLE, isSettled, serverHas, transferUndoKind, isIncoming, shortDay, weekLabel, barPercents, reportSourceLabel,
 } from './logic.js';
 import { call, getConfig, setConfig, isConfigured } from './api.js';
 import { pushSupported, isStandalone, syncSwConfig, pushState, fetchPushKey, enablePush, disablePush, testPush, takePendingOpen } from './push.js';
@@ -540,8 +540,8 @@ function recordForm(tx, route) {
     }
   }
 
-  // 입금: 「정산」 버튼. 누르면 이유 칸 글자와 함께 정산으로 표시하고, 다시 누르면 푼다 (사용자 결정 2026-12-15).
-  // 목록에는 정산 표시가 보이지 않는다. 적은 이유는 일요일 보고 때 Claude가 정산을 맞추는 단서가 된다.
+  // 입금: 「정산」 켜고 끄기 (12-15 결정).
+  // 목록에는 정산 표시가 없다. 이유는 보고 때 단서.
   if (!isNew && t.kind === 'DEPOSIT' && serverHas(state.list, 'settle')) {
     const on = isSettled(t);
     form.append(h('button', {
@@ -558,7 +558,7 @@ function recordForm(tx, route) {
 
   form.append(h('div', { class: 'actions sticky one' }, h('button', { type: 'submit', class: 'btn primary' }, '저장')));
 
-  // 내 계좌 사이 이동은 합계에서 뺀다 (TRANSFER). 하나은행 문자는 카드인지 이체인지 알 수 없어 사람이 표시한다.
+  // 내 계좌 이동(TRANSFER)은 합계에서 뺀다. 은행 문자로는 몰라 사람이 표시.
   if (!isNew && t.kind !== 'TOPUP' && serverHas(state.list, 'transfer')) {
     const moved = t.kind === 'TRANSFER';
     form.append(h('button', {
@@ -748,6 +748,8 @@ function reportMain(data, shell) {
   const kids = [h('section', { class: 'box rp-weeks' }, h('h2', { class: 'sec', text: '최근 5주' }), weeks), week];
   if (d.report) {
     const rp = h('section', { class: 'box rp-text' }, h('h2', { class: 'sec', text: '보고' }), h('p', { class: 'rp-body', text: d.report.text || '' }));
+    const by = reportSourceLabel(d.report.source);
+    if (by) rp.append(h('p', { class: 'rp-by', text: '쓴 곳: ' + by }));
     if (d.report.check_items && d.report.check_items.length) {
       rp.append(h('h3', { class: 'rp-sub', text: '확인할 것' }), h('ul', { class: 'rp-checks' }, ...d.report.check_items.map((x) => h('li', { text: x }))));
     }
@@ -1118,7 +1120,7 @@ let lastRouteName = null;
 async function render() {
   const seq = ++renderSeq;
   const route = parseRoute(location.hash);
-  // 다른 화면에서 보고 화면으로 들어올 때마다 새로 받는다 (그사이 들어온 기록과 고친 카테고리 반영).
+  // 보고 화면에 들어올 때마다 새로 받는다.
   if (route.name === 'report' && lastRouteName !== 'report') state.report = null;
   lastRouteName = route.name;
   state.redrawQuick = [];

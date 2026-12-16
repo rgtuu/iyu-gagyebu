@@ -379,6 +379,7 @@ button.sum:active { opacity: .6; }
 .cbar.none .cbar-fill { background: var(--faint); }
 @media (prefers-color-scheme: dark) { .cbar-fill { background: #2f4f78; } }
 .rp-body { margin: 0; white-space: pre-wrap; line-height: 1.6; color: var(--ink-2); }
+.rp-by { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
 .rp-sub { margin: 18px 0 6px; font-size: 15px; font-weight: 700; }
 .rp-checks { margin: 0; padding-left: 20px; color: var(--ink-2); line-height: 1.6; }
 .cs-title { margin: 0 0 14px; font-weight: 600; text-align: center; }

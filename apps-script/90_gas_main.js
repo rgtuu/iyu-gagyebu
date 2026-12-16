@@ -171,6 +171,9 @@ SheetRepo_.prototype.listReports = function () {
 };
 SheetRepo_.prototype.putReport = function (obj) {
   var sh = this.lazySheet_('reports', true);
+  // 나중에 붙은 칸(source, rule_cats)의 머리글이 없으면 채운다.
+  var cols = SCHEMA_.reports;
+  if (sh.getLastColumn() < cols.length) sh.getRange(1, 1, 1, cols.length).setNumberFormat('@').setValues([cols]);
   var row = this.findRow_('reports', 'week', obj.week);
   this.writeRow_('reports', row || sh.getLastRow() + 1, obj);
 };
@@ -412,6 +415,8 @@ function pollCoupangMail() {
   var last = Number(props.getProperty(COUPANG_MAIL_PROP_)) || (nowSec - COUPANG_MAIL_FIRST_SEC_);
   var q = COUPANG_MAIL_QUERY_ + ' after:' + (last - COUPANG_MAIL_OVERLAP_SEC_);
   var ctx = buildCtx_();
+  // 일요일 21:20부터: 이번 주 보고가 없으면 서버 규칙 보고를 쓴다 (FR-R21). 10분 트리거에 얹어 새 트리거가 필요 없다.
+  weeklyReportFallbackWith_(ctx);
   // 구독 규칙이 생기기 전에 들어온 기록을 고친다 (FR-H12). 고칠 것이 없으면 읽기만 한다.
   safeRun_(function () { return runLocked_(ctx, function () { healSubscriptions_(ctx); return { ok: true }; }); });
   var pageToken = null;
@@ -480,6 +485,22 @@ function decodeGmailPart_(part) {
   } catch (e) {
     return Utilities.newBlob(bytes).getDataAsString('UTF-8');
   }
+}
+
+// ---- 주간 보고 대비 (FR-R21) ----
+
+/** 편집기에서 직접 돌려 볼 수도 있다. 보고가 이미 있거나 시간이 아니면 아무것도 하지 않는다. */
+function weeklyReportFallback() {
+  return weeklyReportFallbackWith_(buildCtx_());
+}
+
+function weeklyReportFallbackWith_(ctx) {
+  var res = safeRun_(function () { return runLocked_(ctx, function () { return reportFallbackTick_(ctx); }); });
+  runAfterJobs_(ctx); // 알림 전송은 잠금을 푼 뒤
+  ctx.afterJobs = [];
+  if (res && res.ran) console.log('weekly report fallback: ' + JSON.stringify(res));
+  if (res && res.ok === false) console.error('weekly report fallback: ' + res.error);
+  return res;
 }
 
 // ---- 웹 푸시 트리거 (FR-I14, FR-I16). 시간 트리거는 정한 시각 앞뒤 15분 안에 돈다 ----

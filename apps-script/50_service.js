@@ -37,6 +37,7 @@ function actions_() {
     report_data: { need: 'report', run: actionReportData_ },
     report_categorize: { need: 'report', run: actionReportCategorize_ },
     report_save: { need: 'report', run: actionReportSave_ },
+    report_rule: { need: 'report', run: actionReportRule_ },
     report_get: { need: 'any', run: actionReportGet_ },
     report_token: { need: 'write', run: actionReportToken_ },
     // 웹 푸시 (70_push.js)
