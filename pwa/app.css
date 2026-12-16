@@ -336,14 +336,10 @@ html.sheet-open, html.sheet-open body { overflow: hidden; }
 .qbox .qhint { margin: 10px 0 0; font-size: 13px; color: var(--muted, #8b95a1); }
 
 /* ---------- 입금, 정산, 내 계좌 이동 (사용자 결정 2026-12-15) ---------- */
-/* 입금은 줄 전체(이유, 가게, 금액, 시각)를 원화 표시·직접 입력 버튼과 같은 파랑으로,
-   내 계좌 이동은 그 파랑에 회색을 섞은 색으로 (사용자 결정 2026-12-16). 금액 못 읽음(빨강)과 대기(노랑)가 먼저다. */
+/* 입금은 금액 글자만 원화 표시·직접 입력 버튼과 같은 파랑, 앞에 + (사용자 결정 2026-12-16).
+   내 계좌 이동은 금액 글자만 그 파랑에 회색을 섞은 색. 줄의 다른 글자는 다른 기록과 같다. */
 .amt.dep { color: var(--accent); }
 .amt.moved { color: var(--moved); }
-.tx.dep:not(.failed) .r, .tx.dep:not(.failed) .amt { color: var(--accent); font-weight: 600; }
-.tx.dep:not(.failed):not(.queued) .sub { color: var(--accent); opacity: .75; }
-.tx.moved:not(.failed) .r, .tx.moved:not(.failed) .amt { color: var(--moved); font-weight: 600; }
-.tx.moved:not(.failed):not(.queued) .sub { color: var(--moved); opacity: .75; }
 .btn.settle { background: var(--chip); color: var(--ink-2); min-height: 52px; border-radius: 16px; font-weight: 600; }
 .btn.settle.on { background: var(--accent-soft); color: var(--accent-ink); }
 
@@ -366,7 +362,8 @@ button.sum:active { opacity: .6; }
 .wbar:active { opacity: .6; }
 .rp-range { margin: 0; font-size: 14px; color: var(--muted); }
 .rp-total { margin: 2px 0 0; font-family: var(--font-num); font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.rp-extra { margin: 4px 0 0; font-size: 14px; color: var(--accent); white-space: pre; }
+.rp-extra { margin: 4px 0 0; font-size: 14px; color: var(--muted); white-space: pre; }
+.rp-extra .dep { color: var(--accent); font-weight: 600; }
 .cbars { list-style: none; margin: 18px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .cbar { width: 100%; border: 0; background: none; padding: 8px 0; display: flex; flex-direction: column; gap: 6px; text-align: left; min-height: 44px; }
 .cbar:active { opacity: .6; }

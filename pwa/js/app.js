@@ -399,11 +399,11 @@ function txRow(t, now, failed) {
   // 입금에는 카테고리를 보이지 않는다: 정산인지 아닌지 목록에서 알 수 없게 한다 (사용자 결정 2026-12-15).
   const cat = t.kind === 'DEPOSIT' || t.kind === 'TRANSFER' ? '' : catName(t.category_id);
   const sub = [t.merchant || src, cat, t.reason || memoAsReason ? '' : memo].filter(Boolean).join(' / ');
-  // 입금은 앞에 +를 붙이고 줄 전체를 파랑으로, 내 계좌 이동은 회색 섞인 파랑으로 (사용자 결정 2026-12-16).
+  // 입금은 앞에 +를 붙이고 금액만 파랑, 내 계좌 이동은 금액만 회색 섞인 파랑 (사용자 결정 2026-12-16).
   const amtText = failed ? '₩?' : (t.kind === 'DEPOSIT' ? '+' : '') + won(Math.abs(t.amount));
   const amtClass = 'amt' + (t.kind === 'DEPOSIT' ? ' dep' : t.kind === 'REFUND' ? ' plus' : t.kind === 'TRANSFER' ? ' moved' : '');
   return h('li', null, h('button', {
-    class: 'tx' + (t.kind === 'DEPOSIT' ? ' dep' : t.kind === 'TRANSFER' ? ' moved' : '') + (failed ? ' failed' : '') + (t._queued ? ' queued' : ''),
+    class: 'tx' + (failed ? ' failed' : '') + (t._queued ? ' queued' : ''),
     onclick: () => (local ? toast('아직 보내는 중이라 고칠 수 없어요') : go(`#/r/${t.id}`)),
   },
   txAvatar(t),
@@ -730,14 +730,16 @@ function reportMain(data, shell) {
     h('span', { class: 'cbar-head' }, h('span', { class: 'cbar-name', text: c.name }), h('span', { class: 'cbar-amt', text: won(c.amount) })),
     h('span', { class: 'cbar-track' }, fill)));
   }));
+  // 들어온 돈과 정산은 금액 글자만 입금처럼 파랑 (사용자 결정 2026-12-16).
   const extra = [];
-  if (d.settled) extra.push(`정산 -${won(d.settled)}`);
-  if (d.income) extra.push(`들어온 돈 ${won(d.income)}`);
+  if (d.settled) extra.push(['정산 ', `-${won(d.settled)}`]);
+  if (d.income) extra.push(['들어온 돈 ', `+${won(d.income)}`]);
 
   const week = h('section', { class: 'box rp-week' },
     h('p', { class: 'rp-range', text: weekLabel(d) }),
     h('p', { class: 'rp-total', text: won(d.total) }),
-    extra.length ? h('p', { class: 'rp-extra', text: extra.join('   ') }) : null,
+    extra.length ? h('p', { class: 'rp-extra' }, ...extra.flatMap(([label, amt], i) => [
+      i ? '   ' : '', label, h('span', { class: 'dep', text: amt })]).filter((x) => x !== '')) : null,
     cats.length ? bars : h('p', { class: 'muted', text: '이 주에는 쓴 돈이 없어요' }));
 
   const kids = [h('section', { class: 'box rp-weeks' }, h('h2', { class: 'sec', text: '최근 5주' }), weeks), week];
