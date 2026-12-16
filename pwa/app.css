@@ -389,7 +389,7 @@ button.sum:active { opacity: .6; }
 .cat-chip:active { transform: scale(.97); }
 @media (prefers-reduced-motion: reduce) { .wbar-fill, .cbar-fill { transition: none; } }
 
-/* 결제 푸시를 눌러 연 화면 (FR-I13): 가맹점과 시각, 큰 금액, 이유 칸 하나. 시안 4번 칸(얇은 둥근 테두리). */
+/* 결제 푸시를 눌러 연 화면 (FR-I13): 가맹점과 시각, 큰 금액, 이유 칸, 빠른 버튼. 시안 4번 칸(얇은 둥근 테두리). */
 .push-sheet { background: var(--card); border-radius: var(--radius); padding: 22px 20px 20px; margin-top: 8px; }
 .push-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .push-merchant { font-size: 17px; font-weight: 700; color: var(--ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

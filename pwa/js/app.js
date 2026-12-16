@@ -441,8 +441,28 @@ function pushFits(t) {
 }
 
 /**
- * 결제 푸시를 눌러 연 화면 (FR-I13, 사용자 결정 2026-12-15): 가맹점과 시각, 큰 금액, 빈 이유 칸 하나.
- * 안내 문구, 예시 칩, 버튼은 없다. 이유를 적고 Enter(완료)면 저장. 모양은 폰에서 본 뒤 다듬는다.
+ * 빠른 버튼 줄 (FR-L11): 누르면 이유가 들어가고 바로 저장된다. 목록은 설정에서 고친다.
+ * 서버 목록이 늦게 오면 이 줄만 다시 그린다 (이유 칸 키보드가 닫히지 않게).
+ */
+function quickRow(reasonInput, form) {
+  const row = h('div', { class: 'quick' });
+  const fill = () => {
+    const quick = loadQuick();
+    row.hidden = !quick.length;
+    row.replaceChildren(...quick.map((q) => h('button', {
+      type: 'button', class: 'btn quick-btn',
+      onclick: () => { reasonInput.value = q.reason; form.requestSubmit(); },
+      'aria-label': q.reason,
+    }, quickFace(q))));
+  };
+  fill();
+  state.redrawQuick.push(fill);
+  return row;
+}
+
+/**
+ * 결제 푸시를 눌러 연 화면 (FR-I13): 가맹점과 시각, 큰 금액, 빈 이유 칸, 빠른 버튼(12-16 추가).
+ * 안내 문구와 예시는 없다. 이유를 적고 Enter(완료)나 빠른 버튼이면 저장.
  */
 function pushForm(t, route) {
   const reasonInput = h('input', {
@@ -454,6 +474,7 @@ function pushForm(t, route) {
       h('span', { class: 'push-time', text: timeLabel(t.occurred_at, Date.now()) })),
     h('div', { class: 'push-amount', text: won(Math.abs(t.amount)).replace('₩', '') + '원' }),
     reasonInput);
+  form.append(quickRow(reasonInput, form));
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const reason = reasonInput.value.trim();
@@ -520,24 +541,7 @@ function recordForm(tx, route) {
   const quickFits = isNew || (t.kind !== 'DEPOSIT' && t.kind !== 'TRANSFER');
   if (reasonInput) {
     form.append(labeled('이유', reasonInput));
-    // 고정 버튼: 누르면 이유가 들어가고 바로 저장된다.
-    // 빠른 버튼: 누르면 이유가 들어가고 바로 저장된다. 목록은 설정에서 고친다.
-    // 서버 목록이 늦게 오면 이 줄만 다시 그린다 (이유 칸 키보드가 닫히지 않게).
-    const quickRow = h('div', { class: 'quick' });
-    const fillQuick = () => {
-      const quick = loadQuick();
-      quickRow.hidden = !quick.length;
-      quickRow.replaceChildren(...quick.map((q) => h('button', {
-        type: 'button', class: 'btn quick-btn',
-        onclick: () => { reasonInput.value = q.reason; form.requestSubmit(); },
-        'aria-label': q.reason,
-      }, quickFace(q))));
-    };
-    if (quickFits) {
-      fillQuick();
-      form.append(quickRow);
-      state.redrawQuick.push(fillQuick);
-    }
+    if (quickFits) form.append(quickRow(reasonInput, form));
   }
 
   // 입금: 「정산」 켜고 끄기 (12-15 결정).
