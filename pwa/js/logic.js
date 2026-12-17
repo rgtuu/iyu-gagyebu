@@ -33,6 +33,16 @@ export const QUICK_REASON_MAX = 20;
  * 저장된 게 없거나 깨졌으면 기본값(담배, 커피). 빈 배열은 「다 지웠다」는 뜻이라 그대로 둔다.
  * 그림이 없거나 모르는 그림이면 글자 버튼으로 보인다. 같은 이유는 하나만 남긴다.
  */
+/** 빠른 버튼 고르기 (FR-I04, 2026-12-17): 이유 칸의 쉼표 덩어리에 그 말이 있으면 빼고 없으면 끝에 붙인다. */
+export const reasonItems = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
+export function toggleReason(v, word) {
+  const items = reasonItems(v);
+  const i = items.indexOf(word);
+  if (i >= 0) items.splice(i, 1);
+  else items.push(word);
+  return items.join(', ');
+}
+
 export function normalizeQuick(raw) {
   if (!Array.isArray(raw)) return DEFAULT_QUICK.map((q) => ({ ...q }));
   const out = [];

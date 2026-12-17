@@ -26,7 +26,7 @@ test('담배 갑 수 읽기', () => {
   assert.equal(p('라면, 담배 세갑'), 3);
 });
 
-test('담배 섞인 결제: 4,800원은 담배, 나머지는 편의점. 합계는 그대로', () => {
+test('담배 섞인 결제: 4,800원은 담배, 나머지는 이유의 다른 낱말로 (없으면 그 기록 카테고리, 그것도 없으면 편의점). 합계는 그대로', () => {
   const { make, get, cat } = setup();
   const mix = make(8500, '2026-12-15T09:00:00+09:00', { merchant: '코리아세븐', reason: '담배와 라면', category_id: 'tobacco' });
   make(4800, '2026-12-15T10:00:00+09:00', { merchant: 'CU', reason: '담배', category_id: 'cvs' });
@@ -35,11 +35,12 @@ test('담배 섞인 결제: 4,800원은 담배, 나머지는 편의점. 합계�
   const d = get();
   assert.equal(d.total, 8500 + 4800 + 12100 + 9000);
   assert.equal(cat(d, 'tobacco'), 4800 + 4800 + 9600 + 4800);
-  assert.equal(cat(d, 'cvs'), 3700 + 2500); // 미분류였던 GS25 나머지도 편의점
-  assert.equal(cat(d, 'living'), 4200);
+  assert.equal(cat(d, 'food'), 3700); // 「담배와 라면」의 나머지는 식비 (2026-12-17, 전에는 편의점)
+  assert.equal(cat(d, 'cvs'), 2500); // 「콜라」는 낱말이 없고 미분류라 편의점
+  assert.equal(cat(d, 'living'), 4200); // 낱말이 없으면 그 기록의 카테고리
   assert.equal(cat(d, 'none'), 0);
   const t = d.transactions.find((x) => x.id === mix.id);
-  assert.deepEqual(plain(t.split), [{ cat: 'tobacco', amount: 4800 }, { cat: 'cvs', amount: 3700 }]);
+  assert.deepEqual(plain(t.split), [{ cat: 'tobacco', amount: 4800 }, { cat: 'food', amount: 3700 }]);
   const pure = d.transactions.find((x) => x.amount === 4800);
   assert.equal(pure.cat, 'tobacco'); // 담뱃값과 같으면 전부 담배, 나누지 않음
   assert.equal(pure.split, undefined);
@@ -53,7 +54,7 @@ test('담뱃값은 설정 한 숫자. 바꾸면 나누는 금액도 바뀐다', 
   assert.equal(r.ok, true);
   assert.equal(r.report_settings.tobacco_price, 5000);
   assert.equal(cat(get(), 'tobacco'), 5000);
-  assert.equal(cat(get(), 'cvs'), 3500);
+  assert.equal(cat(get(), 'food'), 3500);
   assert.equal(post('report_settings_set', { tobacco_price: 0 }).error, 'bad_tobacco_price');
   assert.equal(post('report_settings_set', { tobacco_price: '4800' }).error, 'bad_tobacco_price');
   assert.equal(post('report_settings_set', {}).error, 'bad_request');
@@ -117,4 +118,15 @@ test('내 이름 맞추기: 쉼표로 여러 이름, 공백 무시, 이름 없�
   assert.equal(core.isOwnName_('김철수', '홍길동, 길동'), false);
   assert.equal(core.isOwnName_('길동', '홍길동'), true);
   assert.equal(core.isOwnName_('', '홍길동'), true);
+});
+
+test('담배 나머지: 사용자가 본 기록 「담배와 삼각김밥 그리고 라면」 8,500원은 담배 4,800원과 식비 3,700원, 「담배, 커피」는 카페 (2026-12-17)', () => {
+  const { make, get, cat } = setup();
+  const a = make(8500, '2026-12-15T09:00:00+09:00', { merchant: '코리아세븐동천', reason: '담배와 삼각김밥 그리고 라면', category_id: 'tobacco' });
+  const b = make(6800, '2026-12-15T10:00:00+09:00', { merchant: 'CU', reason: '담배, 커피' });
+  const d = get();
+  assert.deepEqual(plain(d.transactions.find((x) => x.id === a.id).split), [{ cat: 'tobacco', amount: 4800 }, { cat: 'food', amount: 3700 }]);
+  assert.deepEqual(plain(d.transactions.find((x) => x.id === b.id).split), [{ cat: 'tobacco', amount: 4800 }, { cat: 'cafe', amount: 2000 }]);
+  assert.equal(cat(d, 'tobacco'), 9600);
+  assert.equal(d.transactions.find((x) => x.id === a.id).reason, '담배와 삼각김밥 그리고 라면'); // 이유는 그대로
 });

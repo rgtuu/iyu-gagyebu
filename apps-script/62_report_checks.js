@@ -1,8 +1,9 @@
 /**
  * 첫 보고 뒤 고친 것 (2026-12-16 사용자 결정, FR-R25~R30).
  *
- * FR-R25 담배 섞인 결제: 이유에 「담배」가 있으면 담뱃값 × 갑 수를 담배로, 나머지를 그 기록의 카테고리로 센다
- *   (그 카테고리가 담배나 미분류면 편의점). 기록 칸은 하나 그대로 두고 보고를 계산할 때만 나눈다.
+ * FR-R25 담배 섞인 결제: 이유에 「담배」가 있으면 담뱃값 × 갑 수를 담배로, 나머지는 restCategory_로 센다
+ *   (이유의 다른 낱말, 없으면 그 기록의 카테고리, 그것도 담배나 미분류면 편의점. 2026-12-17).
+ *   기록 칸과 이유는 그대로 두고 합계를 계산할 때만 나눈다.
  *   결제가 담뱃값과 같으면 전부 담배, 적으면 나누지 않고 확인 목록에 올린다.
  * FR-R26 내 계좌 이동: 이유가 비어도 넘어간다. 나간 이동인데 받는 사람이 설정의 「내 이름」과 다르면 확인 목록에 올린다.
  * FR-R27 확인 목록: 이유가 없는 결제(이유가 필요 없는 쿠팡, 구독은 빠짐) + 위 두 가지. 앱 보고 화면에 한 줄씩.
@@ -48,7 +49,7 @@ function categoryParts_(t, cat, env) {
   var tb = tobaccoPart_(t, env);
   if (!tb || amount < tb) return [{ cat: cat, amount: amount }];
   if (amount === tb) return [{ cat: 'tobacco', amount: amount }];
-  var rest = cat === 'tobacco' || cat === NONE_CAT_ ? 'cvs' : cat;
+  var rest = restCategory_(t, cat, env);
   return [{ cat: 'tobacco', amount: tb }, { cat: rest, amount: amount - tb }];
 }
 

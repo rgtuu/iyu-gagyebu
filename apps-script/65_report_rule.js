@@ -27,7 +27,7 @@ var RULE_WORDS_ = [
     '폴바셋', '공차', '라떼', '아메리카노', '블루보틀', '더벤티', '매머드'] },
   { cat: 'cvs', words: ['편의점', 'GS25', '지에스25', '씨유', '세븐일레븐', '코리아세븐', '이마트24', '미니스톱'] },
   { cat: 'food', words: ['식당', '김밥', '국밥', '분식', '버거', '맥도날드', '롯데리아', '맘스터치', '서브웨이', '치킨',
-    '피자', '배달의민족', '우아한형제들', '요기요', '쿠팡이츠', '점심', '저녁', '아침', '식사', '밥', '떡볶이', '짜장', '도시락'] },
+    '피자', '배달의민족', '우아한형제들', '요기요', '쿠팡이츠', '점심', '저녁', '아침', '식사', '밥', '떡볶이', '짜장', '도시락', '라면', '샌드위치', '빵', '과자'] },
   { cat: 'sub', words: ['넷플릭스', '유튜브', '멜론', '디즈니', '티빙', '왓챠', '스포티파이', '구독'] },
   { cat: 'living', words: ['다이소', '이마트', '홈플러스', '롯데마트', '마트', '약국', '병원', '의원', '택시', '버스', '지하철',
     '교통', '주유', '관리비', '통신', '세탁'] },
@@ -70,6 +70,23 @@ function coupangCategory_(t, env) {
 var RULE_PREFIX_ = [{ cat: 'cvs', re: /^CU(\s|$|[^A-Za-z])/i }];
 
 /** 기록 한 건을 규칙으로 묶는다. 못 묶으면 ''. */
+/**
+ * 담배를 뗀 나머지의 카테고리 (FR-R25, 사용자 결정 2026-12-17 「나머지는 식비나 그렇게」).
+ * 이유에서 담배 말을 뺀 낱말로 규칙 낱말에서 처음 맞는 것. 가게 이름은 보지 않는다 (편의점 이름이 먼저 맞으므로).
+ * 없으면 그 기록의 카테고리, 그것도 담배나 미분류면 편의점.
+ */
+function restCategory_(t, cat, env) {
+  var hay = String(t.reason || '').replace(/(전자)?담배\s*(\d{1,2}|한|두|세|네|다섯)?\s*갑?/g, ' ').toUpperCase().replace(/\s+/g, '');
+  for (var i = 0; i < RULE_WORDS_.length; i++) {
+    var r = RULE_WORDS_[i];
+    if (r.cat === 'tobacco' || !env.activeIds[r.cat]) continue;
+    for (var j = 0; j < r.words.length; j++) {
+      if (hay.indexOf(r.words[j].toUpperCase()) >= 0) return r.cat;
+    }
+  }
+  return cat === 'tobacco' || cat === NONE_CAT_ ? 'cvs' : cat;
+}
+
 function ruleCategory_(t, env) {
   var merchant = String(t.merchant || '').trim();
   if (t.source === 'COUPANG') return coupangCategory_(t, env); // 가게 기억보다 상품명 (FR-R38)

@@ -6,7 +6,7 @@ import {
   SOURCE_LABEL, quickIcon, normalizeQuick, sameQuick, quickSyncPlan,
   RETRY_CODES, needsAmountCheck, needsAmount, isTopupCandidate,
   applyQueue, nextPendingId, parseRoute, flushQueue, newClientId,
-  SETTLE, isSettled, serverHas, transferUndoKind, isIncoming, topCats, compareLine, pickDay,
+  SETTLE, isSettled, serverHas, transferUndoKind, isIncoming, topCats, compareLine, pickDay, reasonItems, toggleReason,
 } from './logic.js';
 import { call, isConfigured, getConfig } from './api.js';
 import { syncSwConfig, takePendingOpen } from './push.js';
@@ -592,7 +592,10 @@ function txRow(t, now, failed, to) {
   const src = SOURCE_LABEL[t.source] || t.source;
   // 목록에는 출처(은행 이름)를 빼고 가맹점만 보인다. 가맹점이 없을 때만 출처를 쓴다 (사용자 결정 2026-12-14).
   // 입금에는 카테고리를 보이지 않는다: 정산인지 아닌지 목록에서 알 수 없게 한다 (사용자 결정 2026-12-15).
-  const cat = t.kind === 'DEPOSIT' || t.kind === 'TRANSFER' ? '' : catName(t.category_id);
+  // 담배를 나눈 결제는 「담배 4,800 / 식비 3,700」처럼 나눈 금액으로 (FR-R25, 2026-12-17).
+  const cat = t.kind === 'DEPOSIT' || t.kind === 'TRANSFER' ? ''
+    : Array.isArray(t.split) && t.split.length > 1 ? t.split.map((p) => catName(p.cat) + ' ' + won(p.amount).slice(1)).join(' / ')
+      : catName(t.category_id);
   const sub = [t.merchant || src, cat, t.reason || memoAsReason ? '' : memo].filter(Boolean).join(' / ');
   // 들어온 돈은 +. 색은 app.css (사용자 결정 2026-12-16).
   const incoming = isIncoming(t);
@@ -638,17 +641,27 @@ function pushFits(t) {
  * 빠른 버튼 줄 (FR-L11): 누르면 이유가 들어가고 바로 저장된다. 목록은 설정에서 고친다.
  * 서버 목록이 늦게 오면 이 줄만 다시 그린다 (이유 칸 키보드가 닫히지 않게).
  */
-function quickRow(reasonInput, form) {
+// 누르면 이유 칸에 그 말을 붙이거나 빼기만 하고 저장은 파란 저장 버튼으로 (FR-I04, 사용자 결정 2026-12-17). 여러 개 고를 수 있다.
+function quickRow(reasonInput) {
   const row = h('div', { class: 'quick' });
+  const mark = () => {
+    const items = reasonItems(reasonInput.value);
+    for (const b of row.children) {
+      const on = items.includes(b.dataset.reason);
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+  };
   const fill = () => {
     const quick = loadQuick();
     row.hidden = !quick.length;
     row.replaceChildren(...quick.map((q) => h('button', {
-      type: 'button', class: 'btn quick-btn',
-      onclick: () => { reasonInput.value = q.reason; form.requestSubmit(); },
-      'aria-label': q.reason,
+      type: 'button', class: 'btn quick-btn', 'data-reason': q.reason, 'aria-label': q.reason,
+      onclick: () => { reasonInput.value = toggleReason(reasonInput.value, q.reason); mark(); },
     }, quickFace(q))));
+    mark();
   };
+  reasonInput.addEventListener('input', mark);
   fill();
   state.redrawQuick.push(fill);
   return row;
@@ -656,7 +669,7 @@ function quickRow(reasonInput, form) {
 
 /**
  * 결제 푸시를 눌러 연 화면 (FR-I13): 가맹점과 시각, 큰 금액, 빈 이유 칸, 빠른 버튼(12-16 추가).
- * 안내 문구와 예시는 없다. 이유를 적고 Enter(완료)나 빠른 버튼이면 저장.
+ * 안내 문구와 예시는 없다. 빠른 버튼은 고르기만 하고 Enter(완료)나 파란 저장 버튼으로 저장 (2026-12-17).
  */
 function pushForm(t, route) {
   const reasonInput = h('input', {
@@ -668,7 +681,7 @@ function pushForm(t, route) {
       h('span', { class: 'push-time', text: timeLabel(t.occurred_at, Date.now()) })),
     h('div', { class: 'push-amount', text: won(Math.abs(t.amount)).replace('₩', '') + '원' }),
     reasonInput);
-  form.append(quickRow(reasonInput, form));
+  form.append(quickRow(reasonInput), h('button', { type: 'submit', class: 'btn primary push-save' }, '저장'));
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const reason = reasonInput.value.trim();
@@ -735,7 +748,7 @@ function recordForm(tx, route) {
   const quickFits = isNew || (t.kind !== 'DEPOSIT' && t.kind !== 'TRANSFER');
   if (reasonInput) {
     form.append(labeled('이유', reasonInput));
-    if (quickFits) form.append(quickRow(reasonInput, form));
+    if (quickFits) form.append(quickRow(reasonInput));
   }
 
   // 입금: 「정산」 켜고 끄기 (12-15 결정).

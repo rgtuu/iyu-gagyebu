@@ -383,7 +383,7 @@ test('보고 화면 파일이 서비스 워커 버전과 함께 올라감', () =
   const fs = require('node:fs');
   const root = path.join(__dirname, '..', 'pwa');
   const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-  assert.match(sw, /const VERSION = 'v45';/);
+  assert.match(sw, /const VERSION = 'v46';/);
   const rep = fs.readFileSync(path.join(root, 'js', 'report.js'), 'utf8');
   assert.ok(rep.includes('export async function renderReport'), '분석 화면 (FR-R31)');
   assert.ok(sw.includes("'./js/report.js'"), '보고 화면 파일도 오프라인 저장');
@@ -612,4 +612,14 @@ test('홈 고른 날: 고른 날, 이번 달은 오늘, 지난 달은 마지막 
   assert.equal(pickDay({ month: '2026-11', today: 0, days }, { month: '2026-12', day: 3 }), 20);
   assert.equal(pickDay({ month: '2026-12', today: 17, days }, null), 17);
   assert.equal(pickDay({ month: '2026-10', today: 0, days: days.map(() => ({})) }, null), 1);
+});
+
+test('빠른 버튼 고르기: 누르면 붙이고 다시 누르면 뺀다, 적은 글자와 함께 (FR-I04, 2026-12-17)', async () => {
+  const { toggleReason, reasonItems } = await load('logic.js');
+  assert.equal(toggleReason('', '담배'), '담배');
+  assert.equal(toggleReason('담배', '커피'), '담배, 커피');
+  assert.equal(toggleReason('담배, 커피', '담배'), '커피');
+  assert.equal(toggleReason('삼각김밥', '담배'), '삼각김밥, 담배');
+  assert.equal(toggleReason('담배와 라면', '담배'), '담배와 라면, 담배'); // 덩어리가 같을 때만 고른 것으로 본다
+  assert.deepEqual(reasonItems(' 담배 ,, 커피 '), ['담배', '커피']);
 });
