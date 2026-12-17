@@ -180,7 +180,7 @@ const byOccurredAsc = (a, b) => Date.parse(a.occurred_at) - Date.parse(b.occurre
  * 서버 목록에 아직 못 보낸 큐 작업을 덧입힌다. 오프라인에서도 저장한 내용이 바로 보이게 하려는 것이다.
  * 덧입힌 기록에는 _queued=true를 붙인다.
  */
-export function applyQueue(list, ops, nowIso) {
+export function applyQueue(list, ops, nowIso, cap = 30) {
   if (!list) return list;
   const clone = (t) => ({ ...t });
   let recent = (list.recent || []).map(clone);
@@ -227,7 +227,7 @@ export function applyQueue(list, ops, nowIso) {
         _queued: true,
       };
       t.status = statusAfterEdit({ ...t, status: '' }, true);
-      recent = [t, ...recent].sort(byOccurredDesc).slice(0, 30);
+      recent = [t, ...recent].sort(byOccurredDesc).slice(0, cap);
       if (t.status === 'PENDING_REASON') pending = [t, ...pending];
     }
   }
@@ -296,4 +296,45 @@ export async function flushQueue(store, call) {
 /** 직접 입력의 client_id: 같은 입력을 여러 번 보내도 서버에 한 건만 생긴다. */
 export function newClientId(nowMs, randomHex) {
   return 'm' + nowMs.toString(36) + '-' + randomHex;
+}
+
+/* ---------- 홈 (FR-L16, FR-R32, FR-R33) ---------- */
+
+export const CAT_COLORS = ['#2fb67c', '#ffb02e', '#9b6cf2'];
+
+/** 묶음 막대: 큰 순서로 3개는 색, 나머지는 「그 외」 한 칸. 0원 이하는 뺀다. */
+export function topCats(byCat, n = 3) {
+  const pos = (byCat || []).filter((c) => c.amount > 0);
+  const total = pos.reduce((s, c) => s + c.amount, 0);
+  const out = pos.slice(0, n).map((c, i) => ({ id: c.id, name: c.name, amount: c.amount, color: CAT_COLORS[i] }));
+  const rest = pos.slice(n).reduce((s, c) => s + c.amount, 0);
+  if (rest > 0) out.push({ id: 'rest', name: '그 외', amount: rest, color: '' });
+  return out.map((c) => ({ ...c, pct: total ? (c.amount / total) * 100 : 0 }));
+}
+
+/**
+ * 합계 아래 한 줄: { amt, text } (amt가 있으면 「지난달보다 {amt} 덜 쓰는 중」처럼 금액만 파랑).
+ * 지난달 기록이 모자라면 가장 큰 카테고리 문장 (FR-R32).
+ */
+export function compareLine(m, isCur) {
+  const tail = isCur ? ' 쓰는 중' : ' 썼어요';
+  if (m && m.prev && m.prev.same_time !== null && m.prev.same_time !== undefined) {
+    const d = m.total - m.prev.same_time;
+    if (d === 0) return { text: '지난달과 같이' + tail };
+    return { pre: '지난달보다 ', amt: Math.abs(d), text: (d < 0 ? ' 덜' : ' 더') + tail };
+  }
+  const top = ((m && m.by_category) || []).find((c) => c.amount > 0 && c.id !== 'none');
+  if (top) return { text: `${top.name}에 제일 많이 썼어요`, cat: top.id };
+  return { text: m && m.total > 0 ? '' : '아직 쓴 돈이 없어요' };
+}
+
+/** 날짜별 묶음 (최신 날짜부터). txs는 최신순. */
+export function groupByDay(txs) {
+  const out = [];
+  for (const t of txs || []) {
+    const d = Number(String(t.occurred_at).slice(8, 10));
+    if (!out.length || out[out.length - 1].d !== d) out.push({ d, txs: [] });
+    out[out.length - 1].txs.push(t);
+  }
+  return out;
 }

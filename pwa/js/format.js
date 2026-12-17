@@ -59,3 +59,43 @@ export function parseWonInput(s) {
 export function memoText(memo) {
   return String(memo || '').replace(/(^|\s*\/\s*)결제\s*:.*$/s, '').trim();
 }
+
+/** 달력 칸 금액: 9,500 / 1.2만 / 120만 */
+export function shortWon(n) {
+  const v = Math.abs(Math.round(Number(n) || 0));
+  if (v < 10000) return String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const x = v / 10000;
+  return (x >= 100 ? Math.round(x) : Math.round(x * 10) / 10) + '만';
+}
+
+/** 'YYYY-MM' (한국 시각) */
+export function monthOf(ms) {
+  const a = kst(ms);
+  return `${a.y}-${p2(a.mo)}`;
+}
+
+export function shiftMonth(id, delta) {
+  const [y, m] = id.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+  return `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}`;
+}
+
+/** 달력 주 목록: 일요일부터 7칸, 빈칸은 0. */
+export function monthWeeks(id) {
+  const [y, m] = id.split('-').map(Number);
+  const first = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
+  const n = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const cells = Array(first).fill(0);
+  for (let d = 1; d <= n; d++) cells.push(d);
+  while (cells.length % 7) cells.push(0);
+  const weeks = [];
+  for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7));
+  return weeks;
+}
+
+const WD = ['일', '월', '화', '수', '목', '금', '토'];
+/** 「17일 목요일」 */
+export function dayLabel(id, d) {
+  const [y, m] = id.split('-').map(Number);
+  return `${d}일 ${WD[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]}요일`;
+}

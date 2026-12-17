@@ -1,17 +1,17 @@
 // 가계부 PWA: 홈(#/), 기록 입력(#/r/<id>), 직접 입력(#/new), 설정(#/settings), 주간 보고(#/report).
 // 화면의 모든 글자는 textContent로 넣는다 (사용자 글자와 서버 글자를 HTML로 해석하지 않는다).
 
-import { won, timeLabel, isoKst, parseWonInput, memoText } from './format.js';
+import { won, timeLabel, isoKst, parseWonInput, memoText, shortWon, monthOf, shiftMonth, monthWeeks, dayLabel } from './format.js';
 import {
-  SOURCE_LABEL, QUICK_ICONS, QUICK_MAX, QUICK_REASON_MAX, quickIcon, normalizeQuick, moveItem, sameQuick, quickSyncPlan,
+  SOURCE_LABEL, quickIcon, normalizeQuick, sameQuick, quickSyncPlan,
   RETRY_CODES, needsAmountCheck, needsAmount, isTopupCandidate,
   applyQueue, nextPendingId, parseRoute, flushQueue, newClientId,
-  SETTLE, isSettled, serverHas, transferUndoKind, isIncoming,
+  SETTLE, isSettled, serverHas, transferUndoKind, isIncoming, topCats, compareLine, groupByDay,
 } from './logic.js';
-import { call, getConfig, setConfig, isConfigured } from './api.js';
-import { pushSupported, isStandalone, syncSwConfig, pushState, fetchPushKey, enablePush, disablePush, testPush, takePendingOpen } from './push.js';
+import { call, isConfigured } from './api.js';
+import { syncSwConfig, takePendingOpen } from './push.js';
 import { queueStore } from './queue.js';
-import { loadSavedFont, saveFontFile, removeFont, hasFont } from './font.js';
+import { loadSavedFont } from './font.js';
 import { brandFor } from './brands.js';
 import { setupPull } from './pull.js';
 
@@ -32,6 +32,10 @@ const state = {
   quickOld: false, // 서버가 quick_set을 모름 (Apps Script를 아직 새 버전으로 올리지 않음)
   redrawQuick: [], // 서버 목록이 늦게 왔을 때 버튼 줄만 다시 그리는 함수들
   report: null, // { key, data } 마지막으로 받은 보고 화면 (메모리에만)
+  homeMonth: null, // 홈에 보이는 달 'YYYY-MM' (null이면 이번 달)
+  months: {}, // 지난 달 응답 (메모리에만)
+  calOpen: false,
+  homeScroll: null, // 홈을 떠날 때 자리 (돌아오면 그 자리로)
   reportError: null,
 };
 
@@ -206,7 +210,8 @@ function view() {
 function findTx(id) {
   const v = view();
   if (!v) return null;
-  return [...v.failed, ...v.pending, ...v.recent].find((t) => t.id === id) || null;
+  const md = monthData();
+  return [...v.failed, ...v.pending, ...v.recent, ...(md && md.transactions ? monthTxs(md) : [])].find((t) => t.id === id) || null;
 }
 
 async function refreshOps() {
@@ -216,7 +221,8 @@ async function refreshOps() {
 async function loadList() {
   if (!isConfigured()) return;
   try {
-    const r = await call('list');
+    let r;
+    try { r = await call('month'); } catch (e) { if (e.code !== 'unknown_action') throw e; r = await call('list'); }
     state.list = r;
     state.listError = null;
     if (Array.isArray(r.features)) try { localStorage.setItem(KEY_FEATURES, JSON.stringify(r.features)); } catch (e) { /* 다음에 */ }
@@ -277,21 +283,6 @@ function queueBadge() {
   return h('div', { class: 'banner wait' }, `전송 대기 ${n}건`);
 }
 
-/** 막대 그래프 그림 (보고 화면 버튼). 글자 없이 막대 셋. */
-function chartIcon() {
-  const NS = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('class', 'chart-ic');
-  svg.setAttribute('aria-hidden', 'true');
-  for (const [x, y, hh] of [[3, 12, 9], [10, 4, 17], [17, 8, 13]]) {
-    const r = document.createElementNS(NS, 'rect');
-    r.setAttribute('x', x); r.setAttribute('y', y); r.setAttribute('width', 4.5); r.setAttribute('height', hh); r.setAttribute('rx', 2);
-    svg.append(r);
-  }
-  return svg;
-}
-
 // 서버가 아는 기능. 목록을 받기 전(기록 화면으로 바로 연 때)에는 마지막으로 받은 것을 쓴다 (FR-R29).
 const KEY_FEATURES = 'gb.features';
 function has(feature) {
@@ -312,13 +303,36 @@ function reportModule() {
   return reportMod;
 }
 
-// 홈 위쪽: 왼쪽에 아이콘과 같은 파란 원화 기호, 오른쪽에 보고 그래프와 설정 톱니바퀴.
-function homeBar() {
+/** 설정 화면 코드 (pwa/js/settings.js). 처음 쓸 때 받는다. */
+let settingsMod = null;
+function settingsModule() {
+  if (!settingsMod) {
+    settingsMod = import('./settings.js').then((m) => {
+      m.setup({ state, KEY_CATS, h, go, loadList, flush, topbar, backBtn, labeled, toast, quickWaiting, reportModule, has, loadQuick, saveQuick, quickFace, quickImg, quickDirty, render });
+      return m;
+    }).catch((e) => { settingsMod = null; throw e; });
+  }
+  return settingsMod;
+}
+
+// 홈 위쪽: 왼쪽에 달 이동, 오른쪽에 설정 톱니바퀴 (FR-L16).
+function homeBar(nav) {
+  const right = h('span', { class: 'tb-icons' },
+    h('button', { class: 'gear-btn', 'aria-label': '설정', onclick: () => go('#/settings') }, emoji('gear')));
+  if (!nav) {
+    return h('header', { class: 'topbar home' },
+      h('h1', { class: 'home-mark' }, h('img', { class: 'won-mark', src: 'img/won-mark.png', alt: '가계부', width: '41', height: '34' })), right);
+  }
+  const cur = monthOf(Date.now());
+  const m = homeMonth();
+  const [y, mo] = m.split('-').map(Number);
+  const move = (dm) => { state.homeMonth = shiftMonth(m, dm); state.calOpen = false; render(); loadMonth(state.homeMonth); };
   return h('header', { class: 'topbar home' },
-    h('h1', { class: 'home-mark' }, h('img', { class: 'won-mark', src: 'img/won-mark.png', alt: '가계부', width: '41', height: '34' })),
-    h('span', { class: 'tb-icons' },
-      hasReport() ? h('button', { class: 'gear-btn chart-btn', 'aria-label': '주간 보고', onclick: () => go('#/report') }, chartIcon()) : null,
-      h('button', { class: 'gear-btn', 'aria-label': '설정', onclick: () => go('#/settings') }, emoji('gear'))));
+    h('div', { class: 'mnav' },
+      h('button', { class: 'mnav-b', 'aria-label': '지난달', onclick: () => move(-1) }, '‹'),
+      h('h1', { class: 'mnav-t', text: (String(y) === cur.slice(0, 4) ? '' : y + '년 ') + mo + '월' }),
+      h('button', { class: 'mnav-b', 'aria-label': '다음 달', disabled: m >= cur, onclick: () => move(1) }, '›')),
+    right);
 }
 
 function setupNeeded() {
@@ -328,56 +342,135 @@ function setupNeeded() {
       h('button', { class: 'btn primary', onclick: () => go('#/settings') }, '설정 열기')));
 }
 
-/* ---------- S2 홈 ---------- */
+/* ---------- S2 홈 (FR-L16): 이번 달 합계, 묶음 막대, 달력, 날짜별 내역 ---------- */
+
+const homeMonth = () => state.homeMonth || monthOf(Date.now());
+
+/** 홈에 보일 달의 서버 응답. 이번 달은 list와 같은 응답(month)이다. */
+function monthData() {
+  const m = homeMonth();
+  if (state.list && state.list.month === m) return state.list;
+  return state.months[m] || null;
+}
+
+async function loadMonth(m) {
+  if (!isConfigured() || m === monthOf(Date.now())) return;
+  try {
+    state.months[m] = await call('month', { month: m });
+  } catch (e) { state.months[m] = { error: e.code || 'network' }; }
+  if (parseRoute(location.hash).name === 'home' && homeMonth() === m) render();
+}
+
+/** 그 달 기록에 아직 못 보낸 작업을 얹는다. */
+function monthTxs(md) {
+  const v = applyQueue({ recent: md.transactions || [], pending: [], failed: [] }, state.ops, isoKst(Date.now()), Infinity);
+  return v.recent.filter((t) => String(t.occurred_at).startsWith(md.month));
+}
 
 function renderHome() {
   if (!isConfigured()) return setupNeeded();
   const v = view();
-  const now = Date.now();
-  const main = h('main', { class: 'page has-fab' }, homeBar());
-
-  if (!v && !state.listError) {
-    // 목록이 오기 전: 글자 대신 실제 홈과 같은 모양의 회색 뼈대를 먼저 보인다 (FR 스켈레톤 로딩).
+  const md = monthData();
+  const main = h('main', { class: 'page has-fab' }, homeBar(true));
+  const err = md && md.error ? md.error : !md && state.list && !state.list.month ? 'old' : !md && !state.list ? state.listError : null;
+  if (!md && !err || md && md.error === undefined && !md.month) {
     main.append(...homeSkeleton());
-  } else if (!v) {
-    main.append(h('p', { class: 'muted center', text: `불러오지 못했어요 (${state.listError})` }),
+  } else if (err) {
+    main.append(h('p', { class: 'muted center', text: err === 'old' ? '서버를 새 버전으로 올리면 보여요' : `불러오지 못했어요 (${err})` }),
       h('p', { class: 'center' }, h('button', { class: 'btn', onclick: async (ev) => {
         ev.currentTarget.disabled = true;
         state.listError = null;
+        delete state.months[homeMonth()];
         render();
         await loadList();
+        await loadMonth(homeMonth());
         if (parseRoute(location.hash).name === 'home') render();
       } }, '다시 불러오기')));
   } else {
-    const s = v.summary || { today: 0, week: 0, month: 0 };
-    const summary = h('section', { class: 'summary' },
-      h('div', { class: 'sum-today' }, h('span', { class: 'sum-l', text: '오늘' }), h('span', { class: 'sum-v', text: won(s.today) })),
-      h('div', { class: 'sum-row' }, sumBox('이번 주', s.week), sumBox('이번 달', s.month)));
-    if (v.pending.length) {
+    const isCur = md.today > 0;
+    const c = compareLine(md, isCur);
+    const tops = topCats(md.by_category);
+    const bar = h('div', { class: 'stack', 'aria-hidden': 'true' }, ...tops.map((t) => {
+      const s = h('span', { class: 'stack-p' + (t.color ? '' : ' rest') });
+      s.style.width = t.pct + '%';
+      if (t.color) s.style.background = t.color;
+      return s;
+    }));
+    const legend = h('div', { class: 'legend' }, ...tops.map((t) => h('span', { class: 'lg' },
+      h('i', { class: 'lg-dot' + (t.color ? '' : ' rest'), style: t.color ? `background:${t.color}` : null }), t.name)));
+    const summary = h('section', { class: 'summary hm' },
+      h('div', { class: 'hm-top' },
+        h('div', { class: 'hm-sum' }, h('span', { class: 'sum-l', text: `${Number(md.month.slice(5))}월 쓴 돈` }), h('span', { class: 'hm-total', text: won(md.total) })),
+        hasReport() ? h('button', { class: 'hm-an', onclick: () => go('#/report') }, '분석') : null),
+      c.text || c.amt ? h('p', { class: 'hm-cmp' }, c.pre || '', c.amt ? h('span', { class: 'dep', text: won(c.amt).slice(1) + '원' }) : '', c.text) : null,
+      tops.length ? bar : null, tops.length ? legend : null);
+    if (isCur && v && v.pending.length) {
       const oldest = nextPendingId(v, null);
       summary.append(h('button', {
         class: 'card pending',
         onclick: () => oldest && go(`#/r/${oldest}?chain=1`),
       }, emoji('memo'), h('span', { class: 'card-title', text: `이유 비어 있음 ${v.pending.length}건` }), h('span', { class: 'card-go', text: '›' })));
     }
-    main.append(summary);
+    main.append(summary, calendar(md));
   }
   const qb = queueBadge();
   if (qb) main.append(qb);
-
-  if (v) {
-    const list = h('ul', { class: 'txlist' });
-    for (const t of v.failed) list.append(txRow(t, now, true));
-    const failedIds = new Set(v.failed.map((t) => t.id));
-    for (const t of v.recent) if (!failedIds.has(t.id)) list.append(txRow(t, now, false));
-    if (!list.children.length) list.append(h('li', { class: 'muted center pad', text: '아직 기록이 없어요' }));
-    main.append(h('section', { class: 'list-card' }, h('h2', { class: 'sec', text: '최근 기록' }), list));
-  }
+  if (md && md.month) main.append(dayList(md));
   main.append(h('button', { class: 'fab', onclick: () => go('#/new') }, '+ 직접 입력'));
   return main;
 }
 
-/** 홈 뼈대: 합계 카드와 최근 기록 다섯 줄. pwa/index.html의 첫 화면 뼈대와 같은 모양이다. */
+/** 달력: 기본은 한 주 띠, ⌄로 월 전체 (FR-L16, FR-R35). */
+function calendar(md) {
+  const weeks = monthWeeks(md.month);
+  const today = md.today;
+  // 이번 달은 오늘이 든 주, 지난 달은 마지막 기록이 든 주
+  let last = md.days.length;
+  while (last > 1 && !md.days[last - 1].out && !md.days[last - 1].in) last--;
+  const pick = weeks.find((w) => w.includes(today || last));
+  const shown = state.calOpen ? weeks : [pick];
+  const cell = (d) => {
+    if (!d) return h('span', { class: 'cd empty' });
+    const x = md.days[d - 1] || {};
+    return h('button', {
+      class: 'cd' + (d === today ? ' today' : '') + (today && d > today ? ' fut' : ''),
+      'aria-label': `${d}일`, onclick: () => jumpDay(d),
+    },
+    h('i', { class: 'cd-dot' + (x.pending ? ' on' : '') }),
+    h('span', { class: 'cd-n', text: d }),
+    x.in ? h('span', { class: 'cd-in', text: '+' + shortWon(x.in) }) : null,
+    x.out ? h('span', { class: 'cd-out' + (x.big ? ' big' : ''), text: '-' + shortWon(x.out) }) : null);
+  };
+  return h('section', { class: 'cal' },
+    h('div', { class: 'cal-wd', 'aria-hidden': 'true' }, ...['일', '월', '화', '수', '목', '금', '토'].map((w) => h('span', { text: w }))),
+    ...shown.map((w) => h('div', { class: 'cal-w' }, ...w.map(cell))),
+    h('button', { class: 'cal-tg', 'aria-label': state.calOpen ? '달력 접기' : '달력 펼치기', onclick: () => { state.calOpen = !state.calOpen; render(); } },
+      state.calOpen ? '⌃' : '⌄'));
+}
+
+/** 달력 날짜를 누르면 목록이 그 날짜(없으면 그 앞 날짜) 머리글로 간다. */
+function jumpDay(d) {
+  for (let i = d; i >= 1; i--) {
+    const el = document.getElementById('d-' + i);
+    if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+  }
+  toast('이날까지는 기록이 없어요');
+}
+
+/** 날짜별 내역: 최신 날짜부터, 모두 펼쳐 둔다. */
+function dayList(md) {
+  const now = Date.now();
+  const groups = groupByDay(monthTxs(md));
+  const box = h('section', { class: 'list-card days' });
+  for (const g of groups) {
+    box.append(h('h2', { class: 'day-h', id: 'd-' + g.d, text: dayLabel(md.month, g.d) }),
+      h('ul', { class: 'txlist' }, ...g.txs.map((t) => txRow(t, now, t.status === 'PARSE_FAILED'))));
+  }
+  if (!groups.length) box.append(h('p', { class: 'muted center pad', text: '이 달에는 기록이 없어요' }));
+  return box;
+}
+
+/** 홈 뼈대: 합계 카드와 기록 다섯 줄. pwa/index.html의 첫 화면 뼈대와 같은 모양이다. */
 function homeSkeleton() {
   const bar = (cls) => h('span', { class: 'sk ' + cls });
   const rows = h('ul', { class: 'txlist' });
@@ -396,13 +489,6 @@ function homeSkeleton() {
         h('div', { class: 'sum' }, bar('sk-small'), bar('sk-mid')))),
     h('section', { class: 'list-card skeleton', 'aria-hidden': 'true' }, bar('sk-sec'), rows),
   ];
-}
-
-/** 이번 주, 이번 달 칸. 서버가 보고를 알면 누르면 보고 화면으로 간다. */
-function sumBox(label, n) {
-  const kids = [h('span', { class: 'sum-l', text: label }), h('span', { class: 'sum-v', text: won(n) })];
-  if (!hasReport()) return h('div', { class: 'sum' }, ...kids);
-  return h('button', { class: 'sum tap', onclick: () => go('#/report') }, ...kids);
 }
 
 function txRow(t, now, failed) {
@@ -694,290 +780,19 @@ function nextAfter(id) {
   return i >= 0 && asc[i + 1] ? asc[i + 1].id : (i < 0 ? nextPendingId(v, id) : null);
 }
 
-/* ---------- S3 설정 ---------- */
-
-function renderSettings() {
-  const cfg = getConfig();
-  const urlIn = h('input', { class: 'field', type: 'url', value: cfg.url, autocapitalize: 'off', spellcheck: false });
-  const tokIn = h('input', { class: 'field', type: 'password', value: cfg.token, autocapitalize: 'off', spellcheck: false, autocomplete: 'off' });
-  const result = h('p', { class: 'hint', 'aria-live': 'polite' });
-  const host = location.origin + location.pathname;
-
-  const check = async () => {
-    result.textContent = '확인 중…';
-    const t0 = performance.now();
-    try {
-      const r = await call('categories');
-      result.textContent = `연결됐어요 (${Math.round(performance.now() - t0)}ms, 카테고리 ${r.categories.length}개)`;
-      state.cats = r.categories;
-      localStorage.setItem(KEY_CATS, JSON.stringify(r.categories));
-      loadList();
-      flush();
-    } catch (e) {
-      result.textContent = `연결 실패: ${e.code}`;
-    }
-  };
-
-  return h('main', { class: 'page' },
-    topbar('설정', backBtn()),
-    h('section', { class: 'box' },
-      labeled('저장소 주소', urlIn),
-      labeled('쓰기 토큰', tokIn),
-      h('div', { class: 'actions' },
-        h('button', { class: 'btn', onclick: () => { setConfig({ url: urlIn.value, token: tokIn.value }); syncSwConfig(); toast('저장했어요'); } }, '저장'),
-        h('button', { class: 'btn primary', onclick: () => { setConfig({ url: urlIn.value, token: tokIn.value }); syncSwConfig(); check(); } }, '연결 점검')),
-      result),
-    quickBox(),
-    notifyBox(),
-    reportHolder(),
-    h('section', { class: 'box' },
-      h('h2', { class: 'sec', text: '단축어가 여는 주소' }),
-      h('code', { class: 'code', text: `${host}#/r/<id>` })),
-    fontBox(),
-    h('section', { class: 'box' },
-      h('h2', { class: 'sec', text: '전송 대기' }),
-      h('p', { text: (() => { const n = state.ops.length + (quickWaiting() ? 1 : 0); return n ? `${n}건 대기 중` : '대기 중인 작업 없음'; })() }),
-      h('button', { class: 'btn', onclick: () => { flush(); toast('보내는 중이에요'); } }, '지금 보내기')));
-}
-
-/** 설정의 보고 칸(보고 설정, 보고 토큰)은 보고 코드와 함께 나중에 받는다. */
-function reportHolder() {
-  const box = h('div');
-  reportModule().then((m) => box.replaceChildren(...m.settingsBoxes())).catch(() => {});
-  return box;
-}
-
-/**
- * 설정 > 알림 (FR-I13~I16): 켜기, 끄기, 시험 알림. 서버가 푸시를 모르면 숨긴다.
- * iPhone은 홈 화면에 추가한 앱에서만 켤 수 있다.
- */
-function notifyBox() {
-  if (!isConfigured() || !has('push')) return null;
-  const box = h('section', { class: 'box' }, h('h2', { class: 'sec', text: '알림' }));
-  const msg = h('p', { class: 'hint', 'aria-live': 'polite' });
-  if (!pushSupported() || !isStandalone()) {
-    box.append(h('p', { class: 'hint', text: '홈 화면에 추가한 앱에서 켤 수 있어요' }));
-    return box;
-  }
-  const row = h('div', { class: 'actions' });
-  let key = null;
-  const keyReady = fetchPushKey().then((k) => { key = k; }).catch(() => {});
-  const fail = (e) => {
-    const code = (e && e.code) || (e && e.name) || 'error';
-    msg.textContent = code === 'denied' ? '아이폰 설정 > 알림에서 이 앱을 허용해 주세요' : `안 됐어요 (${code})`;
-  };
-  const draw = async () => {
-    const st = await pushState().catch(() => 'off');
-    if (st === 'on') {
-      row.replaceChildren(
-        h('button', { class: 'btn', onclick: async () => { try { await disablePush(); msg.textContent = '껐어요'; draw(); } catch (e) { fail(e); } } }, '끄기'),
-        h('button', { class: 'btn primary', onclick: async () => {
-          msg.textContent = '보내는 중…';
-          try {
-            const r = await testPush();
-            const ok = r.some((x) => x.status >= 200 && x.status < 300);
-            msg.textContent = ok ? '보냈어요' : `보내지 못했어요 (${r.map((x) => x.status).join(', ') || '없음'})`;
-          } catch (e) { fail(e); }
-        } }, '시험 알림'));
-    } else {
-      row.replaceChildren(h('button', { class: 'btn primary', onclick: async () => {
-        // 누른 순간 바로 권한을 묻는다 (iPhone). 키를 아직 못 받았으면 기다린다.
-        try {
-          if (!key) await keyReady;
-          await enablePush(key);
-          msg.textContent = '켰어요';
-          draw();
-        } catch (e) { fail(e); }
-      } }, '켜기'));
-      row.className = 'actions one';
-      return;
-    }
-    row.className = 'actions';
-  };
-  draw();
-  box.append(row, msg);
-  return box;
-}
-
-/** 설정 > 빠른 버튼: 줄을 누르면 고치기 판, ≡를 끌면 순서, + 추가. */
-function quickBox() {
-  const box = h('section', { class: 'box qbox' });
-  const draw = () => {
-    const list = loadQuick();
-    const ul = h('ul', { class: 'ql' });
-    list.forEach((q, i) => {
-      const li = h('li', { class: 'qr' });
-      const handle = h('button', { type: 'button', class: 'handle', 'aria-label': `${q.reason} 순서 옮기기`, text: '≡' });
-      handle.addEventListener('pointerdown', (e) => dragRow(e, li, ul, i, (to) => { saveQuick(moveItem(loadQuick(), i, to)); draw(); }));
-      li.append(
-        h('button', { type: 'button', class: 'qr-main', onclick: () => quickSheet(i, draw) },
-          h('span', { class: 'chipv' + (q.mode === 'icon' && quickIcon(q.icon) ? '' : ' txt') }, quickFace(q)),
-          h('span', { class: 'qr-name', text: q.reason })),
-        handle);
-      ul.append(li);
-    });
-    // replaceChildren는 null을 글자 "null"로 넣으므로 빈 칸은 걸러 낸다
-    box.replaceChildren(...[h('h2', { class: 'sec', text: '빠른 버튼' }), ul,
-      list.length < QUICK_MAX
-        ? h('button', { type: 'button', class: 'add', onclick: () => quickSheet(-1, draw) }, h('span', { class: 'plus', 'aria-hidden': 'true', text: '+' }), '추가')
-        : null,
-      state.quickOld && quickDirty()
-        ? h('p', { class: 'qhint', text: '아직 이 기기에만 있어요. 서버 코드를 새 버전으로 올리면 단축어 화면에도 보여요.' })
-        : null].filter(Boolean));
-  };
-  draw();
-  // 서버 목록이 늦게 오면 목록만 다시 그린다. 고치기 판이 열려 있으면 건드리지 않는다.
-  state.redrawQuick.push(() => { if (!document.querySelector('.sheet-wrap:not(.closing)')) draw(); });
-  return box;
-}
-
-/** 줄 끌기: 손가락을 따라 줄이 움직이고, 놓은 자리로 순서를 바꾼다. */
-function dragRow(e, li, ul, from, done) {
-  e.preventDefault();
-  const rows = [...ul.children];
-  const rowH = li.offsetHeight || 60;
-  const y0 = e.clientY;
-  let to = from;
-  li.classList.add('drag');
-  const move = (ev) => {
-    const dy = ev.clientY - y0;
-    li.style.transform = `translateY(${dy}px)`;
-    to = Math.max(0, Math.min(rows.length - 1, from + Math.round(dy / rowH)));
-    rows.forEach((r, i) => {
-      if (r === li) return;
-      const shift = from < to && i > from && i <= to ? -rowH : from > to && i < from && i >= to ? rowH : 0;
-      r.style.transform = shift ? `translateY(${shift}px)` : '';
-    });
-  };
-  const end = () => {
-    removeEventListener('pointermove', move);
-    removeEventListener('pointerup', end);
-    removeEventListener('pointercancel', end);
-    if (to !== from) done(to);
-    else { li.classList.remove('drag'); li.style.transform = ''; }
-  };
-  addEventListener('pointermove', move);
-  addEventListener('pointerup', end);
-  addEventListener('pointercancel', end);
-}
-
-/** 아래에서 올라오는 고치기 판. index -1이면 새 버튼. */
-function quickSheet(index, onDone) {
-  const list = loadQuick();
-  const cur = index >= 0 ? list[index] : null;
-  let mode = cur ? cur.mode : 'icon';
-  let icon = cur ? cur.icon : null;
-
-  const reasonIn = h('input', { class: 'field', maxLength: QUICK_REASON_MAX, value: cur ? cur.reason : '', enterkeyhint: 'done', 'aria-label': '이유' });
-  const prev = h('div', { class: 'qs-prev' });
-  const showPrev = () => {
-    const q = { mode, icon, reason: reasonIn.value.trim() || '이유' };
-    prev.replaceChildren(h('span', { class: 'chipv big' + (q.mode === 'icon' && quickIcon(icon) ? '' : ' txt') }, quickFace(q)));
-  };
-  const tiles = [];
-  const pickBox = h('div', { class: 'pick' },
-    [...new Set(QUICK_ICONS.map((i) => i.group))].flatMap((g) => [
-      h('p', { class: 'pg', text: g }),
-      h('div', { class: 'pgrid' }, QUICK_ICONS.filter((i) => i.group === g).map((ic) => {
-        const b = h('button', {
-          type: 'button', class: 'pi', 'aria-label': ic.name,
-          onclick: () => { icon = ic.id; if (!reasonIn.value.trim()) reasonIn.value = ic.name; mark(); showPrev(); },
-        }, quickImg(ic.id));
-        b.dataset.id = ic.id;
-        tiles.push(b);
-        return b;
-      })),
-    ]));
-  const pickLab = h('div', { class: 'lab' }, h('span', { class: 'label', text: '그림' }), pickBox);
-  const mark = () => tiles.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.id === icon)));
-  const segBtns = [['icon', '그림'], ['text', '글자']].map(([m, label]) => h('button', {
-    type: 'button', onclick: () => { mode = m; setMode(); },
-  }, label));
-  const setMode = () => {
-    segBtns.forEach((b, i) => b.setAttribute('aria-pressed', String((i === 0 ? 'icon' : 'text') === mode)));
-    pickLab.hidden = mode !== 'icon';
-    showPrev();
-  };
-  reasonIn.addEventListener('input', showPrev);
-
-  const close = () => {
-    wrap.classList.add('closing');
-    wrap.classList.remove('open');
-    document.documentElement.classList.remove('sheet-open');
-    setTimeout(() => wrap.remove(), 220);
-  };
-  const save = () => {
-    const reason = reasonIn.value.trim();
-    if (!reason) { reasonIn.focus(); return; }
-    const q = { mode: mode === 'icon' && !quickIcon(icon) ? 'text' : mode, icon, reason };
-    const next = loadQuick();
-    const dup = next.findIndex((x, i) => x.reason === reason && i !== index);
-    if (dup >= 0) { toast('같은 이유의 버튼이 있어요'); return; }
-    if (index >= 0) next[index] = q; else next.push(q);
-    saveQuick(next);
-    close();
-    onDone();
-  };
-  reasonIn.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); save(); } });
-
-  const sheet = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': cur ? '빠른 버튼 고치기' : '빠른 버튼 추가' },
-    h('div', { class: 'grab', 'aria-hidden': 'true' }),
-    prev,
-    h('div', { class: 'seg' }, segBtns),
-    pickLab,
-    h('div', { class: 'lab' }, h('span', { class: 'label', text: '이유' }), reasonIn),
-    h('div', { class: 'qs-acts' },
-      h('button', { type: 'button', class: 'btn primary', onclick: save }, '저장'),
-      cur ? h('button', {
-        type: 'button', class: 'btn danger',
-        onclick: () => {
-          if (!confirm(`「${cur.reason}」 버튼을 지울까요?`)) return;
-          saveQuick(loadQuick().filter((_, i) => i !== index));
-          close();
-          onDone();
-        },
-      }, '삭제') : null));
-  const wrap = h('div', { class: 'sheet-wrap' }, h('div', { class: 'sheet-bg', onclick: close }), sheet);
-  mark();
-  setMode();
-  document.body.append(wrap);
-  document.documentElement.classList.add('sheet-open');
-  requestAnimationFrame(() => requestAnimationFrame(() => { if (!wrap.classList.contains('closing')) wrap.classList.add('open'); }));
-}
-
-/** 글꼴: 머니그라피 파일을 이 기기에만 넣는다 (js/font.js). */
-function fontBox() {
-  const has = hasFont();
-  const input = h('input', {
-    type: 'file', 'aria-label': '글꼴 파일',
-    onchange: async () => {
-      const f = input.files && input.files[0];
-      input.value = '';
-      if (!f) return;
-      try {
-        await saveFontFile(f);
-        toast('글꼴을 넣었어요');
-      } catch (e) {
-        toast('글꼴 파일이 아니에요');
-      }
-      render();
-    },
-  });
-  return h('section', { class: 'box' },
-    h('h2', { class: 'sec', text: '글꼴' }),
-    h('p', { text: has ? '머니그라피' : '기본 글꼴' }),
-    h('div', { class: 'actions' + (has ? '' : ' one') },
-      h('label', { class: 'btn file-pick' }, has ? '다른 파일로 바꾸기' : '글꼴 파일 넣기', input),
-      has ? h('button', { class: 'btn', onclick: async () => { await removeFont(); toast('글꼴을 뺐어요'); render(); } }, '빼기') : null));
-}
-
 /* ---------- 라우터 ---------- */
 
 let renderSeq = 0;
 let lastRouteName = null;
+let lastHash = null;
 async function render() {
   const seq = ++renderSeq;
   const route = parseRoute(location.hash);
+  // 같은 화면을 다시 그리면 자리를 지키고, 홈을 떠날 때 자리를 남겨 돌아오면 그 자리로 (FR-L16).
+  const same = location.hash === lastHash;
+  if (!same && parseRoute(lastHash).name === 'home') state.homeScroll = window.scrollY;
+  const keepY = same ? window.scrollY : route.name === 'home' ? state.homeScroll || 0 : 0;
+  lastHash = location.hash;
   // 보고 화면에 들어올 때마다 새로 받는다.
   if (route.name === 'report' && lastRouteName !== 'report') state.report = null;
   lastRouteName = route.name;
@@ -987,7 +802,10 @@ async function render() {
   document.documentElement.classList.remove('sheet-open');
   let node;
   if (route.name === 'home') node = renderHome();
-  else if (route.name === 'settings') node = renderSettings();
+  else if (route.name === 'settings') {
+    try { node = (await settingsModule()).renderSettings(); }
+    catch (e) { node = h('main', { class: 'page' }, topbar('설정', backBtn()), h('p', { class: 'muted center', text: '설정 화면을 열지 못했어요' })); }
+  }
   else if (route.name === 'new') node = isConfigured() ? recordForm(null, route) : setupNeeded();
   else if (route.name === 'report') {
     try {
@@ -999,7 +817,7 @@ async function render() {
   else node = await renderRecord(route);
   if (node && seq === renderSeq) {
     app.replaceChildren(node);
-    window.scrollTo(0, 0);
+    window.scrollTo(0, keepY);
   }
 }
 
@@ -1028,7 +846,7 @@ async function boot() {
     enabled: () => isConfigured() && parseRoute(location.hash).name === 'home' && !document.documentElement.classList.contains('sheet-open'),
     onRefresh: async () => {
       flush();
-      await Promise.all([loadList(), loadCategories(), refreshOps()]);
+      await Promise.all([loadList(), loadCategories(), refreshOps(), loadMonth(homeMonth())]);
       if (parseRoute(location.hash).name === 'home') render();
     },
   });

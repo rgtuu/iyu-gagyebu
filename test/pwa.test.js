@@ -383,7 +383,7 @@ test('보고 화면 파일이 서비스 워커 버전과 함께 올라감', () =
   const fs = require('node:fs');
   const root = path.join(__dirname, '..', 'pwa');
   const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-  assert.match(sw, /const VERSION = 'v36';/);
+  assert.match(sw, /const VERSION = 'v37';/);
   const rep = fs.readFileSync(path.join(root, 'js', 'report.js'), 'utf8');
   assert.ok(rep.includes("call('report_get'"));
   assert.ok(sw.includes("'./js/report.js'"), '보고 화면 파일도 오프라인 저장');
@@ -523,4 +523,30 @@ test('보고 출처 이름: PC, 클라우드, 서버 규칙. 모르는 값은 �
   assert.equal(reportSourceLabel('rule'), '서버 규칙 (숫자만)');
   assert.equal(reportSourceLabel('toString'), '');
   assert.equal(reportSourceLabel(undefined), '');
+});
+
+test('홈 (FR-L16): 달력 칸 금액, 주 목록, 날짜 머리글, 묶음 막대, 한 줄 비교, 날짜 묶음', async () => {
+  const { shortWon, monthWeeks, dayLabel, shiftMonth, monthOf } = await load('format.js');
+  const { topCats, compareLine, groupByDay, applyQueue } = await load('logic.js');
+  assert.deepEqual([shortWon(6800), shortWon(18000), shortWon(-33000), shortWon(1234567)], ['6,800', '1.8만', '3.3만', '123만']);
+  const w = monthWeeks('2026-12');
+  assert.deepEqual(w[0], [0, 0, 1, 2, 3, 4, 5]);
+  assert.deepEqual(w[w.length - 1], [27, 28, 29, 30, 31, 0, 0]);
+  assert.equal(dayLabel('2026-12', 17), '17일 목요일');
+  assert.deepEqual([shiftMonth('2026-12', 1), shiftMonth('2026-01', -1)], ['2027-01', '2025-12']);
+  assert.equal(monthOf(Date.parse('2026-11-30T23:59:00+09:00')), '2026-11');
+  const t = topCats([{ id: 'shop', name: '쇼핑', amount: 30000 }, { id: 'food', name: '식비', amount: 10000 }, { id: 'cafe', name: '카페', amount: 5000 },
+    { id: 'none', name: '미분류', amount: 3000 }, { id: 'sub', name: '구독', amount: 2000 }, { id: 'other', name: '기타', amount: -500 }]);
+  assert.deepEqual(t.map((c) => [c.name, c.amount, Boolean(c.color)]), [['쇼핑', 30000, true], ['식비', 10000, true], ['카페', 5000, true], ['그 외', 5000, false]]);
+  assert.equal(Math.round(t.reduce((s, c) => s + c.pct, 0)), 100);
+  assert.deepEqual(compareLine({ total: 50000, prev: { same_time: 80000 }, by_category: [] }, true), { pre: '지난달보다 ', amt: 30000, text: ' 덜 쓰는 중' });
+  assert.equal(compareLine({ total: 9000, prev: { same_time: 1000 } }, false).text, ' 더 썼어요');
+  assert.equal(compareLine({ total: 9000, prev: { same_time: null }, by_category: [{ id: 'none', amount: 9000 }, { id: 'shop', name: '쇼핑', amount: 1 }] }, true).text, '쇼핑에 제일 많이 썼어요');
+  assert.equal(compareLine({ total: 0, prev: { same_time: null }, by_category: [] }, true).text, '아직 쓴 돈이 없어요');
+  const g = groupByDay([{ occurred_at: '2026-12-17T09:00:00+09:00' }, { occurred_at: '2026-12-17T08:00:00+09:00' }, { occurred_at: '2026-12-05T08:00:00+09:00' }]);
+  assert.deepEqual(g.map((x) => [x.d, x.txs.length]), [[17, 2], [5, 1]]);
+  // 한 달 목록에 새 기록이 대기 중이어도 30건에서 자르지 않는다
+  const recent = Array.from({ length: 40 }, (_, i) => ({ id: 'T' + i, occurred_at: `2026-12-${String(1 + (i % 28)).padStart(2, '0')}T09:00:00+09:00`, amount: 1, kind: 'PAYMENT' }));
+  const v = applyQueue({ recent, pending: [], failed: [] }, [{ action: 'create', body: { client_id: 'abc12345', amount: 5, occurred_at: '2026-12-17T10:00:00+09:00' } }], '2026-12-17T10:00:00+09:00', Infinity);
+  assert.equal(v.recent.length, 41);
 });
