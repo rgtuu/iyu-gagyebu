@@ -7,7 +7,7 @@ import {
   parseRoute, flushQueue, serverHas, isIncoming, topCats, compareLine, pickDay,
 } from './logic.js';
 import { call, isConfigured, getConfig } from './api.js';
-import { syncSwConfig, takePendingOpen } from './push.js';
+import { syncSwConfig, takePendingOpen, refreshPush } from './push.js';
 import { queueStore } from './queue.js';
 import { loadSavedFont } from './font.js';
 import { brandFor } from './brands.js';
@@ -729,6 +729,8 @@ async function boot() {
       }
     });
     syncSwConfig();
+    // 서버에서 구독이 지워졌거나 주소가 바뀌었어도 앱을 열면 되살린다 (FR-I13, 2026-12-17).
+    if (isConfigured() && has('push')) refreshPush().catch(() => {});
   }
 }
 

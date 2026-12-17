@@ -278,3 +278,73 @@ test('푸시 전송이 실패해도 기록 저장은 성공', () => {
   assert.equal(r.ok, true);
   assert.equal(env.repo.allTransactions().length, 1);
 });
+
+test('전송 기록: 결제 알림은 push_log에 종류, 기록 id, 상태 코드를 남기고 구독 주소 전체는 남기지 않는다', () => {
+  const env = pushEnv('2026-12-17T18:00:00+09:00');
+  subscribe(env);
+  const r = env.ingestAt('2026-12-17T18:07:00+09:00', hana('12/17 18:07', '10,070', '토스퀵계좌이체'));
+  assert.equal(r.status, 'PENDING_REASON');
+  const report = env.w({ action: 'report_token' }).token;
+  const out = env.post({ token: report, action: 'push_log' });
+  assert.equal(out.ok, true);
+  assert.equal(out.subs, 1);
+  assert.deepEqual(out.hosts.map((h) => h.host), ['web.push.apple.com']);
+  assert.equal(out.log.length, 2);
+  assert.equal(out.log[0].kind, 'subscribe');
+  const sent = out.log[1];
+  assert.equal(sent.kind, 'payment');
+  assert.equal(sent.tx_id, r.id);
+  assert.deepEqual(sent.sent, [{ host: 'web.push.apple.com', status: 201, tries: 1 }]);
+  assert.equal(sent.dropped, 0);
+  assert.deepEqual(out.notes.map((n) => [n.kind, n.tx_id, n.shown]), [['payment', r.id, false]]);
+  assert.ok(!JSON.stringify(out).includes(APPLE), '구독 주소 전체가 없어야 함');
+  // 폰이 문구를 받아 가면 shown
+  env.w({ action: 'push_note' });
+  assert.equal(env.post({ token: report, action: 'push_log' }).notes[0].shown, true);
+  // 읽기 토큰은 못 봄
+  assert.equal(env.post({ token: env.tokens.read, action: 'push_log' }).error, 'forbidden');
+});
+
+test('전송 기록: 503이면 한 번 더 보내고, 410이면 구독을 지운 뒤 앱이 다시 올리면 되살린 것으로 남긴다', () => {
+  const env = pushEnv('2026-12-17T18:00:00+09:00');
+  subscribe(env);
+  const codes = [503, 201];
+  env.ctx.http = (url) => { env.sent.push(url); return { code: codes.shift() || 201, body: '' }; };
+  env.ingestAt('2026-12-17T18:07:00+09:00', hana('12/17 18:07', '10,070', '토스퀵계좌이체'));
+  assert.equal(env.sent.length, 2);
+  let log = env.core.readJsonSetting_(env.repo, 'push_log', []);
+  assert.deepEqual(plainLast(log).sent, [{ host: 'web.push.apple.com', status: 201, tries: 2 }]);
+
+  env.ctx.http = () => ({ code: 410, body: '{"reason":"Unregistered"}' });
+  env.ingestAt('2026-12-17T18:20:00+09:00', hana('12/17 18:20', '4,500', '스타벅스'));
+  log = env.core.readJsonSetting_(env.repo, 'push_log', []);
+  const last = plainLast(log);
+  assert.deepEqual(last.sent, [{ host: 'web.push.apple.com', status: 410, tries: 1, reason: '{"reason":"Unregistered"}' }]);
+  assert.equal(last.dropped, 1);
+  assert.equal(env.core.pushSubs_(env.repo).length, 0);
+
+  // 구독이 없으면 알림을 걸지 않는다 (그래서 기록도 없다)
+  const before = log.length;
+  env.ingestAt('2026-12-17T18:30:00+09:00', hana('12/17 18:30', '1,300', 'GS25'));
+  assert.equal(env.core.readJsonSetting_(env.repo, 'push_log', []).length, before);
+
+  // 앱이 켜져 같은 주소를 다시 올리면 added, 이미 있으면 added 아님
+  assert.equal(env.w({ action: 'push_subscribe', endpoint: APPLE }).added, true);
+  assert.equal(env.w({ action: 'push_subscribe', endpoint: APPLE }).added, false);
+  log = env.core.readJsonSetting_(env.repo, 'push_log', []);
+  assert.equal(log.filter((e) => e.kind === 'subscribe').length, 2);
+  assert.equal(env.core.pushSubs_(env.repo).length, 1);
+});
+
+test('전송 기록: push_log는 최근 30건만', () => {
+  const env = pushEnv('2026-12-17T09:00:00+09:00');
+  subscribe(env);
+  for (let i = 0; i < 35; i++) env.w({ action: 'push_test' });
+  const log = env.core.readJsonSetting_(env.repo, 'push_log', []);
+  assert.equal(log.length, 30);
+  assert.equal(plainLast(log).kind, 'test');
+});
+
+function plainLast(list) {
+  return JSON.parse(JSON.stringify(list[list.length - 1]));
+}

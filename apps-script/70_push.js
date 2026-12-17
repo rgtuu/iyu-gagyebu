@@ -30,6 +30,7 @@ var PUSH_TEXT_ = {
 
 var PUSH_SUBS_MAX_ = 5;
 var PUSH_NOTES_MAX_ = 20;
+var PUSH_LOG_MAX_ = 30;
 var PUSH_NOTE_FRESH_MS_ = 24 * 60 * 60 * 1000;
 var PUSH_JWT_TTL_SEC_ = 60 * 60;
 var PUSH_MORNING_HOUR_ = 8;
@@ -313,33 +314,72 @@ function queuePush_(ctx, kind, extra) {
   Object.keys(extra || {}).forEach(function (k) { note[k] = extra[k]; });
   notes.push(note);
   writeJsonSetting_(ctx, 'push_notes', notes.slice(-PUSH_NOTES_MAX_));
-  if (ctx.after) ctx.after(function () { return sendPushAll_(ctx, false); });
-  else sendPushAll_(ctx, true);
+  var info = { kind: kind, tx_id: note.tx_id || note.first_id || '' };
+  if (ctx.after) ctx.after(function () { return sendPushAll_(ctx, false, info); });
+  else sendPushAll_(ctx, true, info);
   return note;
 }
 
-/** 모든 구독에 보낸다. 없어진 구독(404, 410)은 지운다. insideLock: 이미 잠금 안이면 true. */
-function sendPushAll_(ctx, insideLock) {
+function pushSendOnce_(ctx, endpoint) {
+  try {
+    var req = buildPushRequest_(ctx, endpoint);
+    return ctx.http(req.url, { method: req.method, headers: req.headers, payload: req.payload });
+  } catch (e) {
+    console.error('push send: ' + e);
+    return { code: 0, body: 'error' };
+  }
+}
+
+/** 답을 못 받았거나(0) 429, 5xx면 한 번 더 보낸다. */
+function pushRetryable_(code) {
+  return code === 0 || code === 429 || code >= 500;
+}
+
+/** settings 탭 push_log에 한 줄 더한다 (최근 PUSH_LOG_MAX_건). 잠금 안에서 부른다. */
+function appendPushLog_(ctx, entry) {
+  var log = readJsonSetting_(ctx.repo, 'push_log', []);
+  if (!Array.isArray(log)) log = [];
+  log.push(entry);
+  writeJsonSetting_(ctx, 'push_log', log.slice(-PUSH_LOG_MAX_));
+}
+
+/**
+ * 모든 구독에 보낸다. 없어진 구독(404, 410)은 지운다. insideLock: 이미 잠금 안이면 true.
+ * 결과(호스트와 상태 코드만, 구독 주소 전체는 빼고)를 push_log에 남긴다 (FR-I13, 2026-12-17).
+ */
+function sendPushAll_(ctx, insideLock, info) {
   var subs = pushSubs_(ctx.repo);
   var results = [];
   var gone = {};
   subs.forEach(function (s) {
-    var res;
-    try {
-      var req = buildPushRequest_(ctx, s.endpoint);
-      res = ctx.http(req.url, { method: req.method, headers: req.headers, payload: req.payload });
-    } catch (e) {
-      console.error('push send: ' + e);
-      res = { code: 0, body: 'error' };
-    }
+    var res = pushSendOnce_(ctx, s.endpoint);
+    var tries = 1;
+    if (pushRetryable_(res.code)) { res = pushSendOnce_(ctx, s.endpoint); tries = 2; }
     if (res.code === 404 || res.code === 410) gone[s.endpoint] = true;
-    results.push({ host: /^https:\/\/([^\/]+)/.exec(s.endpoint)[1], status: res.code, body: String(res.body || '').slice(0, 200) });
+    results.push({ host: /^https:\/\/([^\/]+)/.exec(s.endpoint)[1], status: res.code, body: String(res.body || '').slice(0, 200), tries: tries });
   });
-  if (Object.keys(gone).length) {
-    var drop = function () {
+  var entry = {
+    at: kstIso_(ctx.now(), true),
+    kind: (info && info.kind) || '',
+    tx_id: (info && info.tx_id) || '',
+    subs: subs.length,
+    sent: results.map(function (r) {
+      var o = { host: r.host, status: r.status, tries: r.tries };
+      if (r.status < 200 || r.status >= 300) o.reason = r.body.slice(0, 80);
+      return o;
+    }),
+    dropped: Object.keys(gone).length
+  };
+  var save = function () {
+    if (entry.dropped) {
       writeJsonSetting_(ctx, 'push_subs', pushSubs_(ctx.repo).filter(function (s) { return !gone[s.endpoint]; }));
-    };
-    if (insideLock) drop(); else runLocked_(ctx, drop);
+    }
+    appendPushLog_(ctx, entry);
+  };
+  try {
+    if (insideLock) save(); else runLocked_(ctx, save);
+  } catch (e) {
+    console.error('push log: ' + e);
   }
   return results;
 }
@@ -455,10 +495,15 @@ function actionPushKey_(req, ctx) {
 function actionPushSubscribe_(req, ctx) {
   if (!ctx.vapid) return fail_('push_unavailable');
   if (!pushEndpointOk_(req.endpoint)) return fail_('bad_endpoint');
-  var subs = pushSubs_(ctx.repo).filter(function (s) { return s.endpoint !== req.endpoint; });
+  var before = pushSubs_(ctx.repo);
+  var added = !before.some(function (s) { return s.endpoint === req.endpoint; });
+  var subs = before.filter(function (s) { return s.endpoint !== req.endpoint; });
   subs.push({ endpoint: req.endpoint, at: kstIso_(ctx.now(), true) });
   writeJsonSetting_(ctx, 'push_subs', subs.slice(-PUSH_SUBS_MAX_));
-  return { ok: true, count: Math.min(subs.length, PUSH_SUBS_MAX_) };
+  var count = Math.min(subs.length, PUSH_SUBS_MAX_);
+  // 서버에 없던 주소가 들어오면 남긴다: 앱이 켜질 때 되살린 것인지 알 수 있게 (FR-I13, 2026-12-17).
+  if (added) appendPushLog_(ctx, { at: kstIso_(ctx.now(), true), kind: 'subscribe', host: /^https:\/\/([^\/]+)/.exec(req.endpoint)[1], subs: count });
+  return { ok: true, count: count, added: added };
 }
 
 /** push_unsubscribe (쓰기): { endpoint }. 없어도 성공. */
@@ -479,7 +524,7 @@ function actionPushTest_(req, ctx) {
   notes.push({ id: ulid_(ctx.now()), kind: 'test', at: ctx.now(), shown: false });
   writeJsonSetting_(ctx, 'push_notes', notes.slice(-PUSH_NOTES_MAX_));
   var t0 = Date.now();
-  var results = sendPushAll_(ctx, true);
+  var results = sendPushAll_(ctx, true, { kind: 'test' });
   return { ok: true, results: results, ms: Date.now() - t0 };
 }
 
@@ -488,6 +533,26 @@ function actionPushTest_(req, ctx) {
  * 아직 안 띄운 알림 중 가장 오래된 것을 돌려주고 띄운 것으로 표시한다.
  * 없으면 가장 최근 것을 다시 준다 (푸시가 두 번 와도 빈 알림이 뜨지 않게).
  */
+/**
+ * push_log (쓰기 또는 보고 토큰): 알림이 서버에서 나갔는지 보는 것 (FR-I13, 2026-12-17).
+ * -> { subs: 구독 수, hosts, log: 최근 전송과 되살린 구독, notes: 최근 알림 문구 목록(폰이 받아 갔으면 shown) }
+ * 구독 주소 전체와 토큰은 돌려주지 않는다.
+ */
+function actionPushLog_(req, ctx) {
+  var subs = pushSubs_(ctx.repo);
+  var log = readJsonSetting_(ctx.repo, 'push_log', []);
+  var notes = readJsonSetting_(ctx.repo, 'push_notes', []);
+  return {
+    ok: true,
+    subs: subs.length,
+    hosts: subs.map(function (s) { return { host: /^https:\/\/([^\/]+)/.exec(s.endpoint)[1], at: s.at || '' }; }),
+    log: Array.isArray(log) ? log : [],
+    notes: (Array.isArray(notes) ? notes : []).map(function (n) {
+      return { kind: n.kind, at: kstIso_(Number(n.at), true), tx_id: n.tx_id || n.first_id || '', shown: !!n.shown };
+    })
+  };
+}
+
 function actionPushNote_(req, ctx) {
   var notes = readJsonSetting_(ctx.repo, 'push_notes', []);
   if (!Array.isArray(notes) || !notes.length) return { ok: true, note: null };

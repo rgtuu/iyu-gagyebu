@@ -49,7 +49,8 @@ function actions_() {
     push_subscribe: { need: 'write', run: actionPushSubscribe_ },
     push_unsubscribe: { need: 'write', run: actionPushUnsubscribe_ },
     push_test: { need: 'write', run: actionPushTest_ },
-    push_note: { need: 'write', run: actionPushNote_ }
+    push_note: { need: 'write', run: actionPushNote_ },
+    push_log: { need: 'report', run: actionPushLog_ }
   };
 }
 

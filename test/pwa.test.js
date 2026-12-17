@@ -383,7 +383,7 @@ test('보고 화면 파일이 서비스 워커 버전과 함께 올라감', () =
   const fs = require('node:fs');
   const root = path.join(__dirname, '..', 'pwa');
   const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-  assert.match(sw, /const VERSION = 'v50';/);
+  assert.match(sw, /const VERSION = 'v51';/);
   const rep = fs.readFileSync(path.join(root, 'js', 'report.js'), 'utf8');
   assert.ok(rep.includes('export async function renderReport'), '분석 화면 (FR-R31)');
   assert.ok(sw.includes("'./js/report.js'"), '보고 화면 파일도 오프라인 저장');
@@ -623,4 +623,46 @@ test('빠른 버튼 고르기: 누르면 붙이고 다시 누르면 뺀다, 적�
   assert.equal(toggleReason('삼각김밥', '담배'), '삼각김밥, 담배');
   assert.equal(toggleReason('담배와 라면', '담배'), '담배와 라면, 담배'); // 덩어리가 같을 때만 고른 것으로 본다
   assert.deepEqual(reasonItems(' 담배 ,, 커피 '), ['담배', '커피']);
+});
+
+test('앱이 켜질 때 구독 다시 올리기: 허락받고 구독이 있으면 12시간에 한 번만 (FR-I13)', async () => {
+  const store = new Map([['gb.api_url', 'https://example.test/exec'], ['gb.write_token', 't']]);
+  const saved = { navigator: Object.getOwnPropertyDescriptor(globalThis, 'navigator'), location: globalThis.location, ls: globalThis.localStorage, fetch: globalThis.fetch, caches: globalThis.caches };
+  globalThis.localStorage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+  globalThis.window = globalThis.window || globalThis;
+  globalThis.PushManager = function PushManager() {};
+  globalThis.Notification = { permission: 'granted' };
+  globalThis.location = { protocol: 'https:' };
+  let sub = { endpoint: 'https://web.push.apple.com/abc' };
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { serviceWorker: { ready: Promise.resolve({ pushManager: { getSubscription: async () => sub } }) } },
+  });
+  globalThis.caches = { open: async () => ({ put: async () => {}, delete: async () => {} }) };
+  const sent = [];
+  globalThis.fetch = async (url, init) => { sent.push(JSON.parse(init.body)); return { json: async () => ({ ok: true, count: 1 }) }; };
+  try {
+    const { refreshPush } = await load('push.js');
+    const t0 = Date.parse('2026-12-17T19:00:00+09:00');
+    assert.equal(await refreshPush(t0), true);
+    assert.deepEqual(sent.map((b) => [b.action, b.endpoint]), [['push_subscribe', 'https://web.push.apple.com/abc']]);
+    assert.equal(await refreshPush(t0 + 60 * 60 * 1000), false, '12시간 안에는 다시 안 올림');
+    assert.equal(sent.length, 1);
+    assert.equal(await refreshPush(t0 + 13 * 60 * 60 * 1000), true, '12시간이 지나면 다시 올림');
+    assert.equal(sent.length, 2);
+    sub = null;
+    assert.equal(await refreshPush(t0 + 30 * 60 * 60 * 1000), false, '폰에 구독이 없으면 안 올림');
+    globalThis.Notification.permission = 'default';
+    sub = { endpoint: 'https://web.push.apple.com/abc' };
+    assert.equal(await refreshPush(t0 + 60 * 60 * 60 * 1000), false, '허락 전이면 안 올림');
+    assert.equal(sent.length, 2);
+  } finally {
+    if (saved.navigator) Object.defineProperty(globalThis, 'navigator', saved.navigator); else delete globalThis.navigator;
+    globalThis.location = saved.location;
+    globalThis.localStorage = saved.ls;
+    globalThis.fetch = saved.fetch;
+    if (saved.caches) globalThis.caches = saved.caches; else delete globalThis.caches;
+    delete globalThis.PushManager;
+    delete globalThis.Notification;
+  }
 });

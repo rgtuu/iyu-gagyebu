@@ -98,6 +98,26 @@ export async function enablePush(keyB64) {
   await call('push_subscribe', { endpoint: sub.endpoint }, 15000);
 }
 
+const SYNC_KEY = 'gb-push-sync';
+const SYNC_EVERY_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * 앱이 켜질 때: 폰에 구독이 살아 있으면 12시간에 한 번 그 주소를 서버에 다시 올린다 (FR-I13, 2026-12-17).
+ * 서버가 404나 410을 받아 지웠거나 아이폰이 주소를 바꿨어도 이렇게 되살아난다. 서버는 같은 주소를 한 번만 둔다.
+ */
+export async function refreshPush(now = Date.now()) {
+  if (!pushSupported() || Notification.permission !== 'granted') return false;
+  let last = 0;
+  try { last = Number(localStorage.getItem(SYNC_KEY) || 0); } catch (e) { /* 저장 못 하면 매번 올린다 */ }
+  if (now - last < SYNC_EVERY_MS && now >= last) return false;
+  const sub = await (await registration()).pushManager.getSubscription();
+  if (!sub) return false;
+  await syncSwConfig();
+  await call('push_subscribe', { endpoint: sub.endpoint }, 15000);
+  try { localStorage.setItem(SYNC_KEY, String(now)); } catch (e) { /* 다음에 다시 올린다 */ }
+  return true;
+}
+
 export async function disablePush() {
   const sub = await (await registration()).pushManager.getSubscription();
   if (!sub) return;
