@@ -477,6 +477,12 @@ button.sum:active { opacity: .6; }
 .cd-dot.on { background: var(--accent); }
 .cd-n { font-size: 15px; width: 28px; height: 28px; line-height: 28px; border-radius: 50%; font-variant-numeric: tabular-nums; }
 .cd.today .cd-n { background: var(--chip); font-weight: 700; }
+.cd.sel .cd-n { background: var(--ink); color: var(--card); font-weight: 700; }
+.cd:disabled { cursor: default; }
+.day-hd { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: 16px 22px 2px; }
+.day-hd .day-h { margin: 0; }
+.day-sum { display: flex; gap: 8px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.day-sum .cd-in { font-size: 13px; letter-spacing: 0; }
 .cd.fut { opacity: .35; }
 .cd-in, .cd-out { font-size: 10.5px; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cd-in { color: var(--accent); }

@@ -6,7 +6,7 @@ import {
   SOURCE_LABEL, quickIcon, normalizeQuick, sameQuick, quickSyncPlan,
   RETRY_CODES, needsAmountCheck, needsAmount, isTopupCandidate,
   applyQueue, nextPendingId, parseRoute, flushQueue, newClientId,
-  SETTLE, isSettled, serverHas, transferUndoKind, isIncoming, topCats, compareLine, groupByDay,
+  SETTLE, isSettled, serverHas, transferUndoKind, isIncoming, topCats, compareLine, pickDay,
 } from './logic.js';
 import { call, isConfigured, getConfig } from './api.js';
 import { syncSwConfig, takePendingOpen } from './push.js';
@@ -34,6 +34,7 @@ const state = {
   homeMonth: null, // 홈에 보이는 달 'YYYY-MM' (null이면 이번 달)
   months: {}, // 지난 달 응답 (메모리에만)
   calOpen: false,
+  homeDay: null, // 홈에서 고른 날 { month, day } (null이면 이번 달은 오늘, 지난 달은 마지막 기록 날)
   homeScroll: null, // 홈을 떠날 때 자리 (돌아오면 그 자리로)
   listAt: null, // 지금 목록이 폰 사본이면 그 사본을 받은 때 (NFR-R06)
 };
@@ -397,7 +398,7 @@ function homeBar(nav) {
   const cur = monthOf(Date.now());
   const m = homeMonth();
   const [y, mo] = m.split('-').map(Number);
-  const move = (dm) => { state.homeMonth = shiftMonth(m, dm); state.calOpen = false; render(); loadMonth(state.homeMonth); };
+  const move = (dm) => { state.homeMonth = shiftMonth(m, dm); state.calOpen = false; state.homeDay = null; render(); loadMonth(state.homeMonth); };
   return h('header', { class: 'topbar home has-nav' },
     h('span', { class: 'home-mark' }, h('img', { class: 'won-mark', src: 'img/won-mark.png', alt: '가계부', width: '41', height: '34' })),
     h('div', { class: 'mnav' },
@@ -502,17 +503,17 @@ function renderHome() {
 function calendar(md) {
   const weeks = monthWeeks(md.month);
   const today = md.today;
-  // 이번 달은 오늘이 든 주, 지난 달은 마지막 기록이 든 주
-  let last = md.days.length;
-  while (last > 1 && !md.days[last - 1].out && !md.days[last - 1].in) last--;
-  const pick = weeks.find((w) => w.includes(today || last));
+  // 접힌 띠는 고른 날이 든 주 (FR-L16)
+  const sel = pickDay(md, state.homeDay);
+  const pick = weeks.find((w) => w.includes(sel)) || weeks[0];
   const shown = state.calOpen ? weeks : [pick];
   const cell = (d) => {
     if (!d) return h('span', { class: 'cd empty' });
     const x = md.days[d - 1] || {};
     return h('button', {
-      class: 'cd' + (d === today ? ' today' : '') + (today && d > today ? ' fut' : ''),
-      'aria-label': `${d}일`, onclick: () => jumpDay(d),
+      class: 'cd' + (d === today ? ' today' : '') + (d === sel ? ' sel' : '') + (today && d > today ? ' fut' : ''),
+      'aria-label': `${d}일`, 'aria-pressed': d === sel ? 'true' : 'false', disabled: today && d > today,
+      onclick: () => { state.homeDay = { month: md.month, day: d }; render(); },
     },
     h('i', { class: 'cd-dot' + (x.pending ? ' on' : '') }),
     h('span', { class: 'cd-n', text: d }),
@@ -526,25 +527,21 @@ function calendar(md) {
       state.calOpen ? '⌃' : '⌄'));
 }
 
-/** 달력 날짜를 누르면 목록이 그 날짜(없으면 그 앞 날짜) 머리글로 간다. */
-function jumpDay(d) {
-  for (let i = d; i >= 1; i--) {
-    const el = document.getElementById('d-' + i);
-    if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
-  }
-  toast('이날까지는 기록이 없어요');
-}
-
-/** 날짜별 내역: 최신 날짜부터, 모두 펼쳐 둔다. */
+/** 고른 날 하루의 내역 (사용자 결정 2026-12-17). 머리글 오른쪽에 그날 나간 돈과 들어온 돈. */
 function dayList(md) {
   const now = Date.now();
-  const groups = groupByDay(monthTxs(md));
-  const box = h('section', { class: 'list-card days' });
-  for (const g of groups) {
-    box.append(h('h2', { class: 'day-h', id: 'd-' + g.d, text: dayLabel(md.month, g.d) }),
-      h('ul', { class: 'txlist' }, ...g.txs.map((t) => txRow(t, now, t.status === 'PARSE_FAILED'))));
-  }
-  if (!groups.length) box.append(h('p', { class: 'muted center pad', text: '이 달에는 기록이 없어요' }));
+  const d = pickDay(md, state.homeDay);
+  const prefix = md.month + '-' + String(d).padStart(2, '0');
+  const txs = monthTxs(md).filter((t) => String(t.occurred_at).startsWith(prefix));
+  const x = md.days[d - 1] || {};
+  const box = h('section', { class: 'list-card days' },
+    h('div', { class: 'day-hd' },
+      h('h2', { class: 'day-h', text: dayLabel(md.month, d) }),
+      h('span', { class: 'day-sum' },
+        x.in ? h('span', { class: 'cd-in', text: '+' + won(x.in).slice(1) + '원' }) : null,
+        x.out ? h('span', { text: '-' + won(x.out).slice(1) + '원' }) : null)));
+  if (txs.length) box.append(h('ul', { class: 'txlist' }, ...txs.map((t) => txRow(t, now, t.status === 'PARSE_FAILED'))));
+  else box.append(h('p', { class: 'muted center pad', text: '이 날은 기록이 없어요' }));
   return box;
 }
 

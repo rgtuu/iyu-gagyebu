@@ -383,7 +383,7 @@ test('보고 화면 파일이 서비스 워커 버전과 함께 올라감', () =
   const fs = require('node:fs');
   const root = path.join(__dirname, '..', 'pwa');
   const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-  assert.match(sw, /const VERSION = 'v43';/);
+  assert.match(sw, /const VERSION = 'v44';/);
   const rep = fs.readFileSync(path.join(root, 'js', 'report.js'), 'utf8');
   assert.ok(rep.includes('export async function renderReport'), '분석 화면 (FR-R31)');
   assert.ok(sw.includes("'./js/report.js'"), '보고 화면 파일도 오프라인 저장');
@@ -601,4 +601,15 @@ test('홈 검색: 폰 사본에서 찾기, 대소문자와 띄어쓰기 무시, 
   assert.equal(searchLocal(txs, '.*').count, 0);
   assert.equal(dateHead('2026-12-17', NOW), '12월 17일 목요일');
   assert.equal(dateHead('2027-01-02', NOW), '2027년 1월 2일 토요일');
+});
+
+test('홈 고른 날: 고른 날, 이번 달은 오늘, 지난 달은 마지막 기록 날 (FR-L16)', async () => {
+  const { pickDay } = await load('logic.js');
+  const days = Array.from({ length: 30 }, () => ({ out: 0, in: 0, pending: 0 }));
+  days[19] = { out: 5000, in: 0, pending: 0 };
+  assert.equal(pickDay({ month: '2026-11', today: 0, days }, null), 20);
+  assert.equal(pickDay({ month: '2026-11', today: 0, days }, { month: '2026-11', day: 3 }), 3);
+  assert.equal(pickDay({ month: '2026-11', today: 0, days }, { month: '2026-12', day: 3 }), 20);
+  assert.equal(pickDay({ month: '2026-12', today: 17, days }, null), 17);
+  assert.equal(pickDay({ month: '2026-10', today: 0, days: days.map(() => ({})) }, null), 1);
 });

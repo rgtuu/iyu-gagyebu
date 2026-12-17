@@ -331,6 +331,16 @@ export function compareLine(m, isCur) {
   return { text: m && m.total > 0 ? '' : '아직 쓴 돈이 없어요' };
 }
 
+/** 홈에서 고른 날 (FR-L16): 고른 날이 그 달이면 그날, 아니면 이번 달은 오늘, 지난 달은 마지막 기록이 있는 날. */
+export function pickDay(md, sel) {
+  if (sel && sel.month === md.month) return sel.day;
+  if (md.today > 0) return md.today;
+  const days = md.days || [];
+  let last = days.length;
+  while (last > 1 && !days[last - 1].out && !days[last - 1].in && !days[last - 1].pending) last--;
+  return Math.max(1, last);
+}
+
 /** 날짜별 묶음 (최신 날짜부터). txs는 최신순. */
 export function groupByDay(txs) {
   const out = [];
