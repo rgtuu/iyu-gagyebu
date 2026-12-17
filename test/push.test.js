@@ -348,3 +348,16 @@ test('전송 기록: push_log는 최근 30건만', () => {
 function plainLast(list) {
   return JSON.parse(JSON.stringify(list[list.length - 1]));
 }
+
+test('push_note: 폰이 못 받아 간 결제 알림은 그 기록에 이유를 적었으면 건너뛰고 다음 알림을 준다', () => {
+  const env = pushEnv('2026-12-17T18:00:00+09:00');
+  subscribe(env);
+  const a = env.ingestAt('2026-12-17T18:07:00+09:00', hana('12/17 18:07', '10,070', '토스퀵계좌이체'));
+  const b = env.ingestAt('2026-12-17T18:20:00+09:00', hana('12/17 18:20', '4,500', '스타벅스'));
+  // a의 알림은 폰이 받아 가지 못했고, 사용자가 홈에서 이유를 적음
+  assert.equal(env.w({ action: 'update', id: a.id, reason: '버거킹' }).ok, true);
+  assert.equal(env.w({ action: 'push_note' }).note.url, `#/r/${b.id}?push=1`);
+  const report = env.w({ action: 'report_token' }).token;
+  const notes = env.post({ token: report, action: 'push_log' }).notes;
+  assert.deepEqual(notes.map((n) => [n.tx_id, n.shown, !!n.stale]), [[a.id, true, true], [b.id, true, false]]);
+});

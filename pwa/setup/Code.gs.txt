@@ -3059,9 +3059,21 @@ function actionPushLog_(req, ctx) {
     hosts: subs.map(function (s) { return { host: /^https:\/\/([^\/]+)/.exec(s.endpoint)[1], at: s.at || '' }; }),
     log: Array.isArray(log) ? log : [],
     notes: (Array.isArray(notes) ? notes : []).map(function (n) {
-      return { kind: n.kind, at: kstIso_(Number(n.at), true), tx_id: n.tx_id || n.first_id || '', shown: !!n.shown };
+      var o = { kind: n.kind, at: kstIso_(Number(n.at), true), tx_id: n.tx_id || n.first_id || '', shown: !!n.shown };
+      if (n.stale) o.stale = true;
+      return o;
     })
   };
+}
+
+/**
+ * 결제 알림인데 그 기록에 이미 이유를 적었거나 지웠으면 늦은 알림이다.
+ * 폰이 받아 가지 못한 알림이 남아 다음 알림(밤 10시 등)의 문구와 주소를 가로채지 않게 건너뛴다 (2026-12-17).
+ */
+function pushNoteStale_(repo, note) {
+  if (note.kind !== 'payment' || !note.tx_id) return false;
+  var tx = repo.findTransactionById(note.tx_id);
+  return !tx || !!tx.deleted || tx.status === 'DONE';
 }
 
 function actionPushNote_(req, ctx) {
@@ -3069,13 +3081,19 @@ function actionPushNote_(req, ctx) {
   if (!Array.isArray(notes) || !notes.length) return { ok: true, note: null };
   var now = ctx.now();
   var pick = null;
+  var changed = false;
   for (var i = 0; i < notes.length; i++) {
-    if (!notes[i].shown && now - Number(notes[i].at) < PUSH_NOTE_FRESH_MS_) { pick = notes[i]; break; }
+    if (notes[i].shown || now - Number(notes[i].at) >= PUSH_NOTE_FRESH_MS_) continue;
+    if (pushNoteStale_(ctx.repo, notes[i])) { notes[i].shown = true; notes[i].stale = true; changed = true; continue; }
+    pick = notes[i];
+    break;
   }
   if (pick) {
     pick.shown = true;
-    writeJsonSetting_(ctx, 'push_notes', notes);
-  } else {
+    changed = true;
+  }
+  if (changed) writeJsonSetting_(ctx, 'push_notes', notes);
+  if (!pick) {
     pick = notes[notes.length - 1];
   }
   return { ok: true, note: noteOut_(pick) };
