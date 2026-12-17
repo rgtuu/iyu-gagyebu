@@ -186,6 +186,15 @@ function resolveCategory_(t, activeIds, merchantCats) {
   return NONE_CAT_;
 }
 
+/**
+ * 주간 합계와 주 기록의 카테고리: 고른 카테고리에 화면 규칙(편의점 이유 낱말, 쿠팡 상품명)을 얹는다.
+ * 빈 카테고리는 미분류 그대로 둔다 (Claude와 규칙 채우기가 볼 몫, FR-R21).
+ */
+function weekCategory_(t, env) {
+  var c = resolveCategory_(t, env.activeIds, env.merchantCats);
+  return c === NONE_CAT_ ? c : shownCategory_(t, c, env);
+}
+
 /** reports 탭을 읽는다. 탭이 없거나 못 읽으면 빈 목록 (홈 합계가 멈추지 않게). */
 function safeReports_(repo) {
   try { return repo.listReports() || []; } catch (e) { console.error('reports read: ' + e); return []; }
@@ -217,7 +226,6 @@ function claudeSettledIds_(reports) {
  */
 function computeWeek_(all, startMs, env) {
   var endMs = startMs + 7 * DAY_MS_;
-  var activeIds = env.activeIds;
   var w = { week: weekId_(startMs), week_end: weekId_(endMs - DAY_MS_), spend: 0, settled_user: 0, settled_claude: 0, settled: 0, total: 0, income: 0, count: 0 };
   var byCat = {};
   all.forEach(function (t) {
@@ -228,7 +236,7 @@ function computeWeek_(all, startMs, env) {
       w.spend += amount;
       w.count += 1;
       // 담배 섞인 결제는 담배와 나머지로 나눠 센다 (FR-R25).
-      categoryParts_(t, resolveCategory_(t, activeIds, env.merchantCats), env).forEach(function (p) {
+      categoryParts_(t, weekCategory_(t, env), env).forEach(function (p) {
         byCat[p.cat] = (byCat[p.cat] || 0) + p.amount;
       });
     } else if (t.kind === 'DEPOSIT') {
@@ -535,7 +543,7 @@ function actionReportGet_(req, ctx) {
   detail.transactions = weekTxs.map(function (t) {
     var extra = {};
     if (t.kind === 'PAYMENT' || t.kind === 'REFUND') {
-      extra.cat = resolveCategory_(t, env.activeIds, env.merchantCats);
+      extra.cat = weekCategory_(t, env);
       var parts = categoryParts_(t, extra.cat, env);
       if (parts.length > 1) extra.split = parts; // FR-R25: 막대 목록에 나눈 금액으로 각각 나온다
       else if (parts[0].cat !== extra.cat) extra.cat = parts[0].cat;

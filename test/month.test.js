@@ -133,3 +133,30 @@ test('편의점 결제는 담배가 없어도 이유 낱말로: 저장 칸이 �
   assert.equal(m.by_category.find((c) => c.id === 'cafe').amount, 1300);
   assert.equal(m.transactions.find((x) => x.id === coffee.id).category_id, 'cvs'); // 기록은 그대로
 });
+
+test('쿠팡에 저장된 쇼핑은 상품명으로: 책은 자기계발, 홈과 검색과 주간 합계가 같음 (FR-R38, 2026-12-17)', () => {
+  const env = makeEnv('2026-12-17T12:00:00+09:00');
+  const W = env.tokens.write;
+  const mk = (amount, memo, category_id) => {
+    const t = env.post({ token: W, action: 'create', amount, occurred_at: '2026-12-15T19:48:00+09:00', merchant: '쿠팡', memo, category_id }).transaction;
+    env.repo.updateTransaction({ ...env.repo.findTransactionById(t.id), source: 'COUPANG' });
+    return t;
+  };
+  const book = mk(18000, '2026 하반기 HMAT 현대자동차그룹 온라인 적성검사 실전모의고사 6회분, 시대고시기획 / 결제: 쿠페이 머니', 'shop');
+  const slipper = mk(11610, '갭 라인 슬리퍼, 블랙, 280 / 결제: 쿠페이 머니', 'shop');
+  const desk = mk(50000, '접이식 책상 / 결제: 쿠페이 머니', 'shop');
+  const chosen = mk(9000, '토익 기출 문제집 / 결제: 쿠페이 머니', 'other'); // 사용자가 일부러 고른 다른 카테고리
+  const m = env.post({ token: W, action: 'month' });
+  const cat = (list, t) => list.find((x) => x.id === t.id).cat;
+  assert.equal(cat(m.transactions, book), 'self');
+  assert.equal(cat(m.transactions, slipper), 'shop');
+  assert.equal(cat(m.transactions, desk), 'shop'); // 책상은 책이 아님
+  assert.equal(cat(m.transactions, chosen), 'other');
+  assert.equal(m.by_category.find((c) => c.id === 'self').amount, 18000);
+  const s = env.post({ token: env.tokens.read, action: 'search', q: 'HMAT' });
+  assert.equal(s.results[0].cat, 'self', '검색 결과도 홈과 같은 카테고리');
+  const g = env.post({ token: W, action: 'report_get' });
+  assert.equal(cat(g.detail.transactions, book), 'self');
+  assert.equal(g.detail.by_category.find((c) => c.id === 'self').amount, 18000);
+  assert.equal(env.repo.findTransactionById(book.id).category_id, 'shop', '기록은 그대로');
+});
