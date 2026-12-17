@@ -44,11 +44,13 @@ function pushFits(t) {
  * 빠른 버튼 줄 (FR-L11): 누르면 이유 칸에 그 말을 붙이거나 빼기만 하고 저장은 파란 저장 버튼으로 (FR-I04, 2026-12-17).
  * 여러 개 고를 수 있다. 목록은 설정에서 고친다. 서버 목록이 늦게 오면 이 줄만 다시 그린다 (키보드가 닫히지 않게).
  */
-function quickRow(reasonInput) {
+// extra: 줄 끝에 붙는 버튼 { el, onPick } (알림 화면의 「내 계좌 이동」). 빠른 버튼을 누르면 onPick을 부른다.
+function quickRow(reasonInput, extra) {
   const row = h('div', { class: 'quick' });
   const mark = () => {
     const items = reasonItems(reasonInput.value);
     for (const b of row.children) {
+      if (!b.dataset.reason) continue;
       const on = items.includes(b.dataset.reason);
       b.classList.toggle('on', on);
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
@@ -56,11 +58,11 @@ function quickRow(reasonInput) {
   };
   const fill = () => {
     const quick = loadQuick();
-    row.hidden = !quick.length;
+    row.hidden = !quick.length && !extra;
     row.replaceChildren(...quick.map((q) => h('button', {
       type: 'button', class: 'btn quick-btn', 'data-reason': q.reason, 'aria-label': q.reason,
-      onclick: () => { reasonInput.value = toggleReason(reasonInput.value, q.reason); mark(); },
-    }, quickFace(q))));
+      onclick: () => { reasonInput.value = toggleReason(reasonInput.value, q.reason); if (extra) extra.onPick(); mark(); },
+    }, quickFace(q))), ...(extra ? [extra.el] : []));
     mark();
   };
   reasonInput.addEventListener('input', mark);
@@ -83,13 +85,35 @@ function pushForm(t, route) {
       h('span', { class: 'push-time', text: timeLabel(t.occurred_at, Date.now()) })),
     h('div', { class: 'push-amount', text: won(Math.abs(t.amount)).replace('₩', '') + '원' }),
     reasonInput);
-  form.append(quickRow(reasonInput), h('button', { type: 'submit', class: 'btn primary push-save' }, '저장'));
+  // 하나은행 출금은 「내 계좌 이동」도 고를 수 있다 (FR-I13, FR-R18, 사용자 결정 2026-12-17).
+  // 고르면 빠른 버튼에서 고른 말은 빠지고 저장하면 TRANSFER가 된다. 빠른 버튼을 다시 고르면 풀린다.
+  let moved = false;
+  let moveBtn = null;
+  const paint = () => { moveBtn.classList.toggle('on', moved); moveBtn.setAttribute('aria-pressed', moved ? 'true' : 'false'); };
+  if (t.source === 'HANA_BANK' && has('transfer')) {
+    moveBtn = h('button', {
+      type: 'button', class: 'btn quick-btn quick-wide', 'aria-pressed': 'false',
+      onclick: () => {
+        moved = !moved;
+        if (moved) {
+          for (const q of loadQuick()) if (reasonItems(reasonInput.value).includes(q.reason)) reasonInput.value = toggleReason(reasonInput.value, q.reason);
+          reasonInput.dispatchEvent(new Event('input'));
+        }
+        paint();
+      },
+    }, h('span', { text: '내 계좌 이동' }));
+  }
+  const extra = moveBtn ? { el: moveBtn, onPick: () => { if (moved) { moved = false; paint(); } } } : null;
+  form.append(quickRow(reasonInput, extra), h('button', { type: 'submit', class: 'btn primary push-save' }, '저장'));
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const reason = reasonInput.value.trim();
-    if (!reason) { reasonInput.focus(); return; }
+    if (!reason && !moved) { reasonInput.focus(); return; }
     reasonInput.blur();
-    await enqueue('update', { id: t.id, reason });
+    const body = { id: t.id };
+    if (reason) body.reason = reason;
+    if (moved) body.kind = 'TRANSFER';
+    await enqueue('update', body);
     saved(route, t.id);
   });
   requestAnimationFrame(() => reasonInput.focus());
