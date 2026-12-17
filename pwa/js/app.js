@@ -210,7 +210,8 @@ function findTx(id) {
   const v = view();
   if (!v) return null;
   const md = monthData();
-  return [...v.failed, ...v.pending, ...v.recent, ...(md && md.transactions ? monthTxs(md) : [])].find((t) => t.id === id) || null;
+  const found = state.search && state.search.res ? state.search.res.results : [];
+  return [...v.failed, ...v.pending, ...v.recent, ...(md && md.transactions ? monthTxs(md) : []), ...found].find((t) => t.id === id) || null;
 }
 
 async function refreshOps() {
@@ -360,9 +361,34 @@ function settingsModule() {
   return settingsMod;
 }
 
-// 홈 위쪽: 왼쪽에 달 이동, 오른쪽에 설정 톱니바퀴 (FR-L16).
+/** 검색 화면 코드 (pwa/js/search.js, FR-L17). 처음 쓸 때 받는다. */
+let searchMod = null;
+function searchModule() {
+  if (!searchMod) {
+    searchMod = import('./search.js').then((m) => {
+      m.setup({ state, h, go, topbar, backBtn, txRow, has, localTxs, withQueue });
+      return m;
+    }).catch((e) => { searchMod = null; throw e; });
+  }
+  return searchMod;
+}
+/** 폰에 있는 이번 달과 지난달 기록 (아직 못 보낸 작업을 얹은 것). */
+function localTxs() {
+  const prev = state.months[shiftMonth(monthOf(Date.now()), -1)];
+  return [state.list, prev].filter((md) => md && md.month && md.transactions).flatMap(monthTxs);
+}
+/** 서버 결과에 아직 못 보낸 작업(이유 고침 등)을 얹는다. 결과에 없던 기록은 더하지 않는다. */
+function withQueue(txs) {
+  const ids = new Set(txs.map((t) => t.id));
+  return applyQueue({ recent: txs, pending: [], failed: [] }, state.ops, isoKst(Date.now()), Infinity).recent
+    .filter((t) => ids.has(t.id)).sort((a, b) => String(b.occurred_at).localeCompare(String(a.occurred_at)));
+}
+
+// 홈 위쪽: 왼쪽에 달 이동, 오른쪽에 검색 돋보기와 설정 톱니바퀴 (FR-L16, FR-L17).
 function homeBar(nav) {
   const right = h('span', { class: 'tb-icons' },
+    nav ? h('button', { class: 'gear-btn', 'aria-label': '검색', onclick: () => { state.search = null; state.searchScroll = 0; go('#/search'); } },
+      h('img', { class: 'emo', src: 'img/emoji/toss/u1F50D.svg', alt: '', 'aria-hidden': 'true', draggable: false })) : null,
     h('button', { class: 'gear-btn', 'aria-label': '설정', onclick: () => go('#/settings') }, emoji('gear')));
   if (!nav) {
     return h('header', { class: 'topbar home' },
@@ -540,7 +566,7 @@ function homeSkeleton() {
   ];
 }
 
-function txRow(t, now, failed) {
+function txRow(t, now, failed, to) {
   const local = String(t.id).startsWith('local:');
   const kindTag = t.kind === 'TOPUP' ? '충전' : t.kind === 'DEPOSIT' ? '입금' : t.kind === 'REFUND' ? '환불' : t.kind === 'TRANSFER' ? '이동' : '';
   const noReason = failed ? '금액을 읽지 못했어요' : t.kind === 'TOPUP' ? '충전' : t.kind === 'DEPOSIT' ? '입금' : t.kind === 'TRANSFER' ? '내 계좌 이동' : ''; // 이유 없는 결제는 빈칸으로 둔다 (사용자 결정 2026-12-14)
@@ -561,7 +587,7 @@ function txRow(t, now, failed) {
     : t.kind === 'TRANSFER' ? (incoming ? ' moved' : ' moved-out') : '');
   return h('li', null, h('button', {
     class: 'tx' + (failed ? ' failed' : '') + (t._queued ? ' queued' : ''),
-    onclick: () => (local ? toast('아직 보내는 중이라 고칠 수 없어요') : go(`#/r/${t.id}`)),
+    onclick: () => (local ? toast('아직 보내는 중이라 고칠 수 없어요') : go(to || `#/r/${t.id}`)),
   },
   txAvatar(t),
   h('span', { class: 'tx-main' }, reason, h('span', { class: 'sub', text: sub })),
@@ -838,8 +864,11 @@ async function render() {
   const route = parseRoute(location.hash);
   // 같은 화면을 다시 그리면 자리를 지키고, 홈을 떠날 때 자리를 남겨 돌아오면 그 자리로 (FR-L16).
   const same = location.hash === lastHash;
-  if (!same && parseRoute(lastHash).name === 'home') state.homeScroll = window.scrollY;
-  const keepY = same ? window.scrollY : route.name === 'home' ? state.homeScroll || 0 : 0;
+  // 검색 결과도 기록을 열었다 돌아오면 그 자리로 (FR-L17).
+  const kept = (n) => n === 'home' || n === 'search';
+  const from = parseRoute(lastHash).name;
+  if (!same && kept(from)) state[from + 'Scroll'] = window.scrollY;
+  const keepY = same ? window.scrollY : kept(route.name) ? state[route.name + 'Scroll'] || 0 : 0;
   lastHash = location.hash;
   state.redrawQuick = [];
   document.querySelectorAll('.saved').forEach((x) => x.remove());
@@ -850,6 +879,10 @@ async function render() {
   else if (route.name === 'settings') {
     try { node = (await settingsModule()).renderSettings(); }
     catch (e) { node = h('main', { class: 'page' }, topbar('설정', backBtn()), h('p', { class: 'muted center', text: '설정 화면을 열지 못했어요' })); }
+  }
+  else if (route.name === 'search') {
+    try { node = isConfigured() ? (await searchModule()).renderSearch() : setupNeeded(); }
+    catch (e) { node = h('main', { class: 'page' }, topbar('검색', backBtn()), h('p', { class: 'muted center', text: '검색 화면을 열지 못했어요' })); }
   }
   else if (route.name === 'new') node = isConfigured() ? recordForm(null, route) : setupNeeded();
   else if (route.name === 'report') {

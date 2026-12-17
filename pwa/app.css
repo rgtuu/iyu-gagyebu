@@ -509,3 +509,12 @@ button.sum:active { opacity: .6; }
 
 /* 직전 화면 사본 표시 (NFR-R06) */
 .ago { margin: -6px 0 8px; text-align: center; font-size: 12px; color: var(--muted, #8b95a1); }
+
+/* 홈 검색 (FR-L17) */
+.search-bar { margin-top: 4px; }
+.field.search-in { border-radius: 26px; padding: 0 20px; min-height: 50px; }
+.field.search-in::-webkit-search-decoration { -webkit-appearance: none; }
+.search-sum { margin: 18px 6px 0; font-size: 17px; font-weight: 600; color: var(--ink-2); }
+.search-sum b { color: var(--ink); }
+.search-tot { color: var(--ink); }
+.search-note { margin: 4px 6px 0; font-size: 12px; color: var(--muted); }

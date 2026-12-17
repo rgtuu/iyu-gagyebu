@@ -383,7 +383,7 @@ test('보고 화면 파일이 서비스 워커 버전과 함께 올라감', () =
   const fs = require('node:fs');
   const root = path.join(__dirname, '..', 'pwa');
   const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-  assert.match(sw, /const VERSION = 'v39';/);
+  assert.match(sw, /const VERSION = 'v40';/);
   const rep = fs.readFileSync(path.join(root, 'js', 'report.js'), 'utf8');
   assert.ok(rep.includes('export async function renderReport'), '분석 화면 (FR-R31)');
   assert.ok(sw.includes("'./js/report.js'"), '보고 화면 파일도 오프라인 저장');
@@ -573,4 +573,32 @@ test('직전 화면 사본: 받은 지 얼마나 됐는지 (NFR-R06)', async () 
   // 사본에는 토큰을 두지 않는다 (주소만 비교용으로 둔다).
   const save = app.slice(app.indexOf('function saveCache'), app.indexOf('function useCache'));
   assert.doesNotMatch(save, /token/);
+});
+
+test('홈 검색: 주소와 돌아갈 곳 (FR-L17)', async () => {
+  const { parseRoute } = await load('logic.js');
+  assert.equal(parseRoute('#/search').name, 'search');
+  assert.equal(parseRoute('#/r/abcdefghij12?back=/search').back, '#/search');
+  assert.equal(parseRoute('#/r/abcdefghij12?back=/search2').back, undefined);
+});
+
+test('홈 검색: 폰 사본에서 찾기, 대소문자와 띄어쓰기 무시, 합계는 나간 돈만 (FR-L17)', async () => {
+  const { searchLocal, dateHead } = await load('search.js');
+  const txs = [
+    { id: 'a1', kind: 'PAYMENT', source: 'HANA_BANK', merchant: '메가MGC커피', reason: '', amount: 2000, occurred_at: '2026-12-17T07:41:00+09:00' },
+    { id: 'a2', kind: 'PAYMENT', source: 'MANUAL', merchant: '편의점', reason: '커피 우유', amount: 1800, occurred_at: '2026-12-16T09:00:00+09:00' },
+    { id: 'a3', kind: 'DEPOSIT', source: 'HANA_BANK', merchant: '커피값 정산', reason: '', amount: 3000, occurred_at: '2026-12-15T18:00:00+09:00' },
+    { id: 'a4', kind: 'PAYMENT', source: 'COUPANG', merchant: '쿠팡', reason: '', memo: '원두 커피 1kg / 결제:커피페이', amount: 15000, occurred_at: '2026-12-14T10:00:00+09:00' },
+    { id: 'a5', kind: 'PAYMENT', source: 'COUPANG', merchant: '쿠팡', reason: '', memo: '휴지 / 결제:커피카드', amount: 9000, occurred_at: '2026-12-13T10:00:00+09:00' },
+    { id: 'a6', kind: 'PAYMENT', source: 'MANUAL', merchant: '스타벅스', reason: '커피', amount: 4500, deleted: true, occurred_at: '2026-12-12T10:00:00+09:00' },
+    { id: 'a1', kind: 'PAYMENT', source: 'HANA_BANK', merchant: '메가MGC커피', reason: '', amount: 2000, occurred_at: '2026-12-17T07:41:00+09:00' },
+  ];
+  const r = searchLocal(txs, '커 피');
+  assert.deepEqual(r.results.map((t) => t.id), ['a1', 'a2', 'a3', 'a4']);
+  assert.equal(r.count, 4);
+  assert.equal(r.total, 2000 + 1800 + 15000);
+  assert.equal(searchLocal(txs, 'mgc').count, 1);
+  assert.equal(searchLocal(txs, '.*').count, 0);
+  assert.equal(dateHead('2026-12-17', NOW), '12월 17일 목요일');
+  assert.equal(dateHead('2027-01-02', NOW), '2027년 1월 2일 토요일');
 });

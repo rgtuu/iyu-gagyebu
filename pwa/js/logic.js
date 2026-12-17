@@ -260,11 +260,12 @@ export function parseRoute(hash) {
     if (q.get('push') === '1') r.push = true;
     // 보고 화면에서 연 기록: 저장하거나 뒤로 가면 그 보고 화면으로 (FR-R27). 보고 주소만 받는다.
     const back = q.get('back') || '';
-    if (/^\/report(\/\d{4}-\d{2}-\d{2}(\/[a-z_]{1,20})?|\/c\/[a-z_]{1,20})?$/.test(back)) r.back = '#' + back;
+    if (/^(\/report(\/\d{4}-\d{2}-\d{2}(\/[a-z_]{1,20})?|\/c\/[a-z_]{1,20})?|\/search)$/.test(back)) r.back = '#' + back;
     return r;
   }
   if (path === '/new') return { name: 'new' };
   if (path === '/settings') return { name: 'settings' };
+  if (path === '/search') return { name: 'search' }; // 검색어는 주소에 두지 않고 state.search에 둔다 (FR-L17)
   const r = /^\/report(?:\/(\d{4}-\d{2}-\d{2})(?:\/([a-z_]{1,20}))?)?$/.exec(path);
   if (r) return { name: 'report', week: r[1] || null, cat: r[2] || null };
   const c = /^\/report\/c\/([a-z_]{1,20})$/.exec(path); // 분석 화면의 카테고리, in = 들어온 돈
