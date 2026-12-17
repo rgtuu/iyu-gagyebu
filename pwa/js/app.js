@@ -384,7 +384,7 @@ function withQueue(txs) {
     .filter((t) => ids.has(t.id)).sort((a, b) => String(b.occurred_at).localeCompare(String(a.occurred_at)));
 }
 
-// 홈 위쪽: 왼쪽에 달 이동, 오른쪽에 검색 돋보기와 설정 톱니바퀴 (FR-L16, FR-L17).
+// 홈 위쪽: 왼쪽에 ₩ 표시, 가운데에 달 이동, 오른쪽에 검색 돋보기와 설정 톱니바퀴 (FR-L16, FR-L17, 사용자 결정 2026-12-17).
 function homeBar(nav) {
   const right = h('span', { class: 'tb-icons' },
     nav ? h('button', { class: 'gear-btn', 'aria-label': '검색', onclick: () => { state.search = null; state.searchScroll = 0; go('#/search'); } },
@@ -398,10 +398,11 @@ function homeBar(nav) {
   const m = homeMonth();
   const [y, mo] = m.split('-').map(Number);
   const move = (dm) => { state.homeMonth = shiftMonth(m, dm); state.calOpen = false; render(); loadMonth(state.homeMonth); };
-  return h('header', { class: 'topbar home' },
+  return h('header', { class: 'topbar home has-nav' },
+    h('span', { class: 'home-mark' }, h('img', { class: 'won-mark', src: 'img/won-mark.png', alt: '가계부', width: '41', height: '34' })),
     h('div', { class: 'mnav' },
       h('button', { class: 'mnav-b', 'aria-label': '지난달', onclick: () => move(-1) }, '‹'),
-      h('h1', { class: 'mnav-t', text: (String(y) === cur.slice(0, 4) ? '' : y + '년 ') + mo + '월' }),
+      h('h1', { class: 'mnav-t', text: (String(y) === cur.slice(0, 4) ? '' : String(y).slice(2) + '년 ') + mo + '월' }),
       h('button', { class: 'mnav-b', 'aria-label': '다음 달', disabled: m >= cur, onclick: () => move(1) }, '›')),
     right);
 }

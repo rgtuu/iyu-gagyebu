@@ -124,8 +124,9 @@ function draw() {
     return;
   }
   const now = Date.now();
+  // 홈에서 고른 달과 상관없이 전체 기간을 찾는다는 것을 앞에 밝힌다 (사용자 결정 2026-12-17).
   const kids = [h('p', { class: 'search-sum' },
-    h('b', { text: r.q }), ` ${r.count}건 `, h('span', { class: 'search-tot', text: Number(r.total || 0).toLocaleString('ko-KR') + '원' }))];
+    h('span', { class: 'search-all', text: '전체 기간 ' }), h('b', { text: r.q }), ` ${r.count}건 `, h('span', { class: 'search-tot', text: Number(r.total || 0).toLocaleString('ko-KR') + '원' }))];
   if (s.note) kids.push(h('p', { class: 'search-note', text: s.note === 'wait' ? '전체 기간을 찾는 중이에요' : '이번 달과 지난달만 찾았어요' }));
   const box = h('section', { class: 'list-card days' });
   let cur = '';
