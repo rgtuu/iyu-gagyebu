@@ -517,14 +517,28 @@ function calendar(md) {
     },
     h('i', { class: 'cd-dot' + (x.pending ? ' on' : '') }),
     h('span', { class: 'cd-n', text: d }),
-    x.in ? h('span', { class: 'cd-in', text: '+' + shortWon(x.in) }) : null,
-    x.out ? h('span', { class: 'cd-out' + (x.big ? ' big' : ''), text: '-' + shortWon(x.out) }) : null);
+    // 금액은 숫자로 다 쓴다. 안 들어가면 fitCal이 그 칸만 줄인다 (사용자 결정 2026-12-17).
+    x.in ? h('span', { class: 'cd-in', text: '+' + won(x.in).slice(1), 'data-short': '+' + shortWon(x.in) }) : null,
+    x.out ? h('span', { class: 'cd-out' + (x.big ? ' big' : ''), text: '-' + won(x.out).slice(1), 'data-short': '-' + shortWon(x.out) }) : null);
   };
   return h('section', { class: 'cal' },
     h('div', { class: 'cal-wd', 'aria-hidden': 'true' }, ...['일', '월', '화', '수', '목', '금', '토'].map((w) => h('span', { text: w }))),
     ...shown.map((w) => h('div', { class: 'cal-w' }, ...w.map(cell))),
     h('button', { class: 'cal-tg', 'aria-label': state.calOpen ? '달력 접기' : '달력 펼치기', onclick: () => { state.calOpen = !state.calOpen; render(); } },
       state.calOpen ? '⌃' : '⌄'));
+}
+
+/** 달력 칸에 안 들어가는 금액은 글씨를 8px까지 줄이고 그래도 넘치면 만 단위로. 말줄임은 쓰지 않는다. */
+function fitCal(root) {
+  for (const el of root.querySelectorAll('.cd-in, .cd-out')) {
+    el.dataset.full = el.dataset.full || el.textContent;
+    el.textContent = el.dataset.full;
+    el.style.fontSize = '';
+    const box = el.parentElement.clientWidth - 2;
+    let size = 10.5;
+    while (el.offsetWidth > box && size > 8) { size -= 0.5; el.style.fontSize = size + 'px'; }
+    if (el.offsetWidth > box) { el.textContent = el.dataset.short; el.style.fontSize = ''; }
+  }
 }
 
 /** 고른 날 하루의 내역 (사용자 결정 2026-12-17). 머리글 오른쪽에 그날 나간 돈과 들어온 돈. */
@@ -895,6 +909,7 @@ async function render() {
   else node = await renderRecord(route);
   if (node && seq === renderSeq) {
     app.replaceChildren(node);
+    if (route.name === 'home') fitCal(node);
     window.scrollTo(0, keepY);
   }
 }
@@ -913,6 +928,10 @@ async function boot() {
   if (first) history.replaceState(null, '', first);
   await refreshOps();
   window.addEventListener('hashchange', render);
+  // 글꼴을 받거나 화면 폭이 바뀌면 달력 금액을 다시 잰다 (받기 전 글꼴은 폭이 달라서).
+  const refit = () => { if (parseRoute(location.hash).name === 'home' && app.firstElementChild) fitCal(app.firstElementChild); };
+  if (document.fonts) document.fonts.addEventListener('loadingdone', refit);
+  window.addEventListener('resize', refit);
   window.addEventListener('online', flush);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') { openPending(); flush(); loadList().then((ch) => ch && parseRoute(location.hash).name === 'home' && !busy() && render()); }
