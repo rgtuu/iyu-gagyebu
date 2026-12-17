@@ -477,7 +477,9 @@ function renderHome() {
       h('div', { class: 'hm-top' },
         h('div', { class: 'hm-sum' }, h('span', { class: 'sum-l', text: `${Number(md.month.slice(5))}월 쓴 돈` }), h('span', { class: 'hm-total', text: won(md.total) })),
         hasReport() ? h('button', { class: 'hm-an', onclick: () => go('#/report') }, '분석') : null),
-      c.text || c.amt ? h('p', { class: 'hm-cmp' }, c.pre || '', c.amt ? h('span', { class: 'dep', text: won(c.amt).slice(1) + '원' }) : '', c.text) : null,
+      // 「쇼핑에 제일 많이 썼어요」를 누르면 그 카테고리 목록으로 (FR-R32).
+      c.text || c.amt ? h('p', { class: 'hm-cmp' + (c.cat && hasReport() ? ' tap' : ''), onclick: c.cat && hasReport() ? () => go('#/report/c/' + c.cat) : null },
+        c.pre || '', c.amt ? h('span', { class: 'dep', text: won(c.amt).slice(1) + '원' }) : '', c.text, c.cat && hasReport() ? h('span', { class: 'chev', text: ' ›' }) : '') : null,
       tops.length ? bar : null, tops.length ? legend : null);
     if (isCur && v && v.pending.length) {
       const oldest = nextPendingId(v, null);

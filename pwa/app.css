@@ -518,3 +518,6 @@ button.sum:active { opacity: .6; }
 .search-sum b { color: var(--ink); }
 .search-tot { color: var(--ink); }
 .search-note { margin: 4px 6px 0; font-size: 12px; color: var(--muted); }
+.hm-cmp.tap { cursor: pointer; }
+.hm-cmp.tap:active { opacity: .6; }
+.hm-cmp .chev { color: var(--muted); }

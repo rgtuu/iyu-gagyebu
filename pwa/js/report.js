@@ -70,7 +70,8 @@ function analysis(md, shell) {
   const both = md.prev && md.prev.same_time !== null && md.prev.same_time !== undefined;
   kids.push(h('section', { class: 'box an-cmp' },
     h('div', { class: 'an-cmp-t' },
-      h('p', { class: 'hm-cmp' }, c.pre || '', c.amt ? h('span', { class: 'dep', text: wonText(c.amt) }) : '', c.text || ''),
+      h('p', { class: 'hm-cmp' + (c.cat ? ' tap' : ''), onclick: c.cat ? () => go('#/report/c/' + c.cat) : null },
+        c.pre || '', c.amt ? h('span', { class: 'dep', text: wonText(c.amt) }) : '', c.text || '', c.cat ? h('span', { class: 'chev', text: ' ›' }) : ''),
       spark(md, both)),
     h('p', { class: 'an-lg' },
       both ? h('span', { class: 'lg' }, h('i', { class: 'ln prev' }), `${Number(md.prev.month.slice(5))}월`) : null,
