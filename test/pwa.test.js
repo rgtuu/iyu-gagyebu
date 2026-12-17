@@ -383,13 +383,14 @@ test('보고 화면 파일이 서비스 워커 버전과 함께 올라감', () =
   const fs = require('node:fs');
   const root = path.join(__dirname, '..', 'pwa');
   const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-  assert.match(sw, /const VERSION = 'v48';/);
+  assert.match(sw, /const VERSION = 'v49';/);
   const rep = fs.readFileSync(path.join(root, 'js', 'report.js'), 'utf8');
   assert.ok(rep.includes('export async function renderReport'), '분석 화면 (FR-R31)');
   assert.ok(sw.includes("'./js/report.js'"), '보고 화면 파일도 오프라인 저장');
   // pwa/js의 모든 파일이 서비스 워커 목록에 있다
   for (const f of fs.readdirSync(path.join(root, 'js'))) assert.ok(sw.includes(`'./js/${f}'`), f);
-  for (const f of ['app.js', 'report.js']) {
+  assert.ok(sw.includes("'./js/record.js'"), '기록 화면 파일도 오프라인 저장 (알림으로 열 때 기다리지 않게)');
+  for (const f of ['app.js', 'report.js', 'record.js', 'search.js']) {
     assert.ok(!/innerHTML/.test(fs.readFileSync(path.join(root, 'js', f), 'utf8')), `${f}: 서버 글자는 textContent로만`);
   }
 });
