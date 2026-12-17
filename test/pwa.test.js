@@ -383,9 +383,9 @@ test('보고 화면 파일이 서비스 워커 버전과 함께 올라감', () =
   const fs = require('node:fs');
   const root = path.join(__dirname, '..', 'pwa');
   const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-  assert.match(sw, /const VERSION = 'v37';/);
+  assert.match(sw, /const VERSION = 'v38';/);
   const rep = fs.readFileSync(path.join(root, 'js', 'report.js'), 'utf8');
-  assert.ok(rep.includes("call('report_get'"));
+  assert.ok(rep.includes('export async function renderReport'), '분석 화면 (FR-R31)');
   assert.ok(sw.includes("'./js/report.js'"), '보고 화면 파일도 오프라인 저장');
   // pwa/js의 모든 파일이 서비스 워커 목록에 있다
   for (const f of fs.readdirSync(path.join(root, 'js'))) assert.ok(sw.includes(`'./js/${f}'`), f);
@@ -549,4 +549,16 @@ test('홈 (FR-L16): 달력 칸 금액, 주 목록, 날짜 머리글, 묶음 막�
   const recent = Array.from({ length: 40 }, (_, i) => ({ id: 'T' + i, occurred_at: `2026-12-${String(1 + (i % 28)).padStart(2, '0')}T09:00:00+09:00`, amount: 1, kind: 'PAYMENT' }));
   const v = applyQueue({ recent, pending: [], failed: [] }, [{ action: 'create', body: { client_id: 'abc12345', amount: 5, occurred_at: '2026-12-17T10:00:00+09:00' } }], '2026-12-17T10:00:00+09:00', Infinity);
   assert.equal(v.recent.length, 41);
+});
+
+test('분석 (FR-R31, FR-R37): 이유별 횟수, 분석 화면 주소, 쌓인 달 수', async () => {
+  const { reasonCounts, parseRoute, monthsBetween, RECORDS_START } = await load('logic.js');
+  const tx = (reason, kind = 'PAYMENT') => ({ reason, kind });
+  const r = reasonCounts([tx('커피'), tx('출근길 커피'), tx('담배 2갑'), tx('담배와 커피'), tx('커피', 'DEPOSIT'), tx('점심'), tx('')], ['담배', '커피', '술']);
+  assert.deepEqual(r, [{ word: '커피', n: 3, unit: '번' }, { word: '담배', n: 3, unit: '갑' }]);
+  assert.deepEqual(parseRoute('#/report/c/shop'), { name: 'report', week: null, cat: 'shop' });
+  assert.deepEqual(parseRoute('#/report/c/in'), { name: 'report', week: null, cat: 'in' });
+  assert.equal(parseRoute('#/r/01JFAKEID0001?back=/report/c/in').back, '#/report/c/in');
+  assert.equal(parseRoute('#/r/01JFAKEID0001?back=/report/c/../x').back, undefined);
+  assert.deepEqual([monthsBetween(RECORDS_START, '2026-12'), monthsBetween(RECORDS_START, '2027-03')], [0, 3]);
 });

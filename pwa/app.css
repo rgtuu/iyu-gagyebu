@@ -478,3 +478,31 @@ button.sum:active { opacity: .6; }
 .cal-tg { display: block; margin: 0 auto; border: 0; background: none; color: var(--muted); font: inherit; font-size: 20px; line-height: 1; padding: 2px 28px 8px; }
 .list-card.days { padding-top: 4px; }
 .day-h { font-size: 14px; font-weight: 600; color: var(--ink-3); margin: 16px 22px 2px; scroll-margin-top: 16px; }
+
+/* 분석 화면 (FR-R31~R42) */
+.an-io { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 4px; }
+.an-cell { display: flex; flex-direction: column; gap: 4px; background: var(--card); border: 0; border-radius: var(--radius); padding: 18px 20px; font: inherit; color: var(--ink); text-align: left; }
+.an-cell.tap:active { filter: brightness(.96); }
+.an-v { font-family: var(--font-num); font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.an-v.dep, .an-line .dep { color: var(--accent); }
+.an-cmp-t { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.an-cmp .hm-cmp { margin: 0; font-size: 16px; color: var(--ink-2); font-weight: 600; }
+.spark { flex: none; width: 120px; height: 52px; overflow: visible; }
+.spark polyline { fill: none; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.sp-prev { stroke: var(--faint); stroke-dasharray: 3 3; }
+.sp-cur { stroke: var(--accent); }
+.sp-dot { fill: var(--accent); }
+.an-lg { display: flex; justify-content: flex-end; gap: 12px; margin: 8px 0 0; font-size: 12px; color: var(--muted); }
+.ln { display: inline-block; width: 14px; height: 0; border-top: 2px solid var(--accent); }
+.ln.prev { border-top: 2px dashed var(--faint); }
+.an-cats { list-style: none; margin: 12px 0 0; padding: 0; }
+.an-cat { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: none; font: inherit; color: var(--ink); padding: 11px 0; text-align: left; }
+.an-cat:active { opacity: .6; }
+.an-cat-n { flex: 1; min-width: 0; font-size: 16px; }
+.an-cat-a { font-family: var(--font-num); font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.an-cat .card-go { color: var(--faint); }
+.an-why { margin: 10px 0 0; padding-top: 12px; border-top: 1px solid var(--line); font-size: 15px; color: var(--ink-3); }
+.an-line { display: flex; justify-content: space-between; margin: 6px 0; font-size: 15px; color: var(--ink-2); }
+.an-line span:last-child { font-family: var(--font-num); font-weight: 600; font-variant-numeric: tabular-nums; }
+.an-faint { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+.an-sub .tx { padding-left: 0; padding-right: 0; }

@@ -260,13 +260,15 @@ export function parseRoute(hash) {
     if (q.get('push') === '1') r.push = true;
     // 보고 화면에서 연 기록: 저장하거나 뒤로 가면 그 보고 화면으로 (FR-R27). 보고 주소만 받는다.
     const back = q.get('back') || '';
-    if (/^\/report(\/\d{4}-\d{2}-\d{2}(\/[a-z_]{1,20})?)?$/.test(back)) r.back = '#' + back;
+    if (/^\/report(\/\d{4}-\d{2}-\d{2}(\/[a-z_]{1,20})?|\/c\/[a-z_]{1,20})?$/.test(back)) r.back = '#' + back;
     return r;
   }
   if (path === '/new') return { name: 'new' };
   if (path === '/settings') return { name: 'settings' };
   const r = /^\/report(?:\/(\d{4}-\d{2}-\d{2})(?:\/([a-z_]{1,20}))?)?$/.exec(path);
   if (r) return { name: 'report', week: r[1] || null, cat: r[2] || null };
+  const c = /^\/report\/c\/([a-z_]{1,20})$/.exec(path); // 분석 화면의 카테고리, in = 들어온 돈
+  if (c) return { name: 'report', week: null, cat: c[1] };
   return { name: 'home' };
 }
 
@@ -337,4 +339,36 @@ export function groupByDay(txs) {
     out[out.length - 1].txs.push(t);
   }
   return out;
+}
+
+/* ---------- 분석 (FR-R37, FR-R41) ---------- */
+
+/** 기록이 쌓이기 시작한 달 (첫 기록 2026-12-14). */
+export const RECORDS_START = '2026-12';
+
+export function monthsBetween(a, b) {
+  const [y1, m1] = a.split('-').map(Number);
+  const [y2, m2] = b.split('-').map(Number);
+  return (y2 - y1) * 12 + (m2 - m1);
+}
+
+/**
+ * 이유별 횟수: 빠른 버튼 이유를 품은 결제를 센다. 「담배 2갑」은 2갑 (FR-R25와 같은 해석). 많은 순서로 3개.
+ * -> [{ word, n, unit }]
+ */
+export function reasonCounts(txs, words) {
+  const count = new Map();
+  for (const t of txs || []) {
+    if (t.kind !== 'PAYMENT') continue;
+    const r = String(t.reason || '').replace(/\s+/g, '');
+    if (!r) continue;
+    for (const w of words || []) {
+      const k = String(w).replace(/\s+/g, '');
+      if (!k || !r.includes(k)) continue;
+      const packs = k === '담배' ? Number((/담배(\d+)/.exec(r) || [])[1]) || 1 : 1;
+      count.set(w, (count.get(w) || 0) + packs);
+    }
+  }
+  return [...count].map(([word, n]) => ({ word, n, unit: word === '담배' ? '갑' : '번' }))
+    .sort((a, b) => b.n - a.n).slice(0, 3);
 }

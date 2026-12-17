@@ -31,12 +31,10 @@ const state = {
   lastFlush: null,
   quickOld: false, // 서버가 quick_set을 모름 (Apps Script를 아직 새 버전으로 올리지 않음)
   redrawQuick: [], // 서버 목록이 늦게 왔을 때 버튼 줄만 다시 그리는 함수들
-  report: null, // { key, data } 마지막으로 받은 보고 화면 (메모리에만)
   homeMonth: null, // 홈에 보이는 달 'YYYY-MM' (null이면 이번 달)
   months: {}, // 지난 달 응답 (메모리에만)
   calOpen: false,
   homeScroll: null, // 홈을 떠날 때 자리 (돌아오면 그 자리로)
-  reportError: null,
 };
 
 const app = document.getElementById('app');
@@ -260,7 +258,7 @@ async function flush() {
     if (r.dropped.length) toast(`보내지 못한 작업 ${r.dropped.length}건을 버렸어요 (${r.dropped[0].code})`);
     await refreshOps();
     if (r.sent > 0) await loadList();
-    if (r.sent > 0 && parseRoute(location.hash).name === 'report') { state.report = null; render(); }
+    if (r.sent > 0 && parseRoute(location.hash).name === 'report') render();
   } finally {
     state.flushing = false;
     if (parseRoute(location.hash).name === 'home') render();
@@ -296,7 +294,7 @@ let reportMod = null;
 function reportModule() {
   if (!reportMod) {
     reportMod = import('./report.js').then((m) => {
-      m.setup({ state, app, h, go, topbar, backBtn, queueBadge, catName, activeCats, enqueue, toast, txAvatar, setupNeeded, has, parseRoute });
+      m.setup({ state, app, h, go, topbar, backBtn, queueBadge, catName, activeCats, enqueue, toast, txAvatar, setupNeeded, has, parseRoute, monthData, loadList, loadMonth, monthTxs, homeMonth, loadQuick });
       return m;
     }).catch((e) => { reportMod = null; throw e; });
   }
@@ -730,7 +728,7 @@ function recordForm(tx, route) {
   const title = isNew ? '직접 입력' : '기록';
   // 이어서 적는 중에는 오른쪽 위 「다음」으로 이 건을 건너뛴다.
   const right = route.chain && !isNew ? h('button', { class: 'tb-side link', onclick: () => leave(route, t.id) }, '다음 ›') : null;
-  const page = h('main', { class: 'page' }, topbar(title, route.back ? backBtn('‹ 보고', route.back) : backBtn(route.chain ? '‹ 그만' : '‹ 홈'), right), form);
+  const page = h('main', { class: 'page' }, topbar(title, route.back ? backBtn('‹ 뒤로', route.back) : backBtn(route.chain ? '‹ 그만' : '‹ 홈'), right), form);
 
   // 포커스 (R-UI-02, R-UI-07, R-UI-09). iOS가 키보드를 막으면 입력란을 한 번 탭하면 된다.
   requestAnimationFrame(() => {
@@ -783,7 +781,6 @@ function nextAfter(id) {
 /* ---------- 라우터 ---------- */
 
 let renderSeq = 0;
-let lastRouteName = null;
 let lastHash = null;
 async function render() {
   const seq = ++renderSeq;
@@ -793,9 +790,6 @@ async function render() {
   if (!same && parseRoute(lastHash).name === 'home') state.homeScroll = window.scrollY;
   const keepY = same ? window.scrollY : route.name === 'home' ? state.homeScroll || 0 : 0;
   lastHash = location.hash;
-  // 보고 화면에 들어올 때마다 새로 받는다.
-  if (route.name === 'report' && lastRouteName !== 'report') state.report = null;
-  lastRouteName = route.name;
   state.redrawQuick = [];
   document.querySelectorAll('.saved').forEach((x) => x.remove());
   document.querySelectorAll('.sheet-wrap').forEach((x) => x.remove());
@@ -811,7 +805,7 @@ async function render() {
     try {
       node = await (await reportModule()).renderReport(route);
     } catch (e) {
-      node = h('main', { class: 'page' }, topbar('주간 보고', backBtn()), h('p', { class: 'muted center', text: '보고 화면을 열지 못했어요' }));
+      node = h('main', { class: 'page' }, topbar('분석', backBtn()), h('p', { class: 'muted center', text: '분석 화면을 열지 못했어요' }));
     }
   }
   else node = await renderRecord(route);
