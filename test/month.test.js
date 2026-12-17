@@ -146,17 +146,21 @@ test('쿠팡에 저장된 쇼핑은 상품명으로: 책은 자기계발, 홈과
   const slipper = mk(11610, '갭 라인 슬리퍼, 블랙, 280 / 결제: 쿠페이 머니', 'shop');
   const desk = mk(50000, '접이식 책상 / 결제: 쿠페이 머니', 'shop');
   const chosen = mk(9000, '토익 기출 문제집 / 결제: 쿠페이 머니', 'other'); // 사용자가 일부러 고른 다른 카테고리
+  const skct = mk(16000, 'SK 종합역량검사 SKCT 대비 외 1건 / 결제: 쿠페이 머니', 'shop'); // 책 낱말 없이 시험 이름만
+  const ncs = mk(15000, '공기업 NCS 직업기초능력 / 결제: 쿠페이 머니', ''); // 빈 칸도 규칙으로
   const m = env.post({ token: W, action: 'month' });
   const cat = (list, t) => list.find((x) => x.id === t.id).cat;
   assert.equal(cat(m.transactions, book), 'self');
   assert.equal(cat(m.transactions, slipper), 'shop');
   assert.equal(cat(m.transactions, desk), 'shop'); // 책상은 책이 아님
   assert.equal(cat(m.transactions, chosen), 'other');
-  assert.equal(m.by_category.find((c) => c.id === 'self').amount, 18000);
+  assert.equal(cat(m.transactions, skct), 'self');
+  assert.equal(cat(m.transactions, ncs), 'self');
+  assert.equal(m.by_category.find((c) => c.id === 'self').amount, 18000 + 16000 + 15000);
   const s = env.post({ token: env.tokens.read, action: 'search', q: 'HMAT' });
   assert.equal(s.results[0].cat, 'self', '검색 결과도 홈과 같은 카테고리');
   const g = env.post({ token: W, action: 'report_get' });
   assert.equal(cat(g.detail.transactions, book), 'self');
-  assert.equal(g.detail.by_category.find((c) => c.id === 'self').amount, 18000);
+  assert.equal(g.detail.by_category.find((c) => c.id === 'self').amount, 18000 + 16000, '주간 합계는 빈 칸을 미분류로 둠');
   assert.equal(env.repo.findTransactionById(book.id).category_id, 'shop', '기록은 그대로');
 });

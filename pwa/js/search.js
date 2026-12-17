@@ -138,10 +138,8 @@ function draw() {
       ul = h('ul', { class: 'txlist' });
       box.append(h('h2', { class: 'day-h', text: dateHead(day, now) }), ul);
     }
-    const row = txRow(t, now, t.status === 'PARSE_FAILED', `#/r/${t.id}?back=/search`);
-    // 충전은 쓴 돈이 아니라 옮긴 돈이라 금액을 흐리게 (합계에서도 빠짐). 내 계좌 이동은 원래 흐림.
-    if (t.kind === 'TOPUP') row.querySelectorAll('.amt').forEach((a) => a.classList.add('moved-out'));
-    ul.append(row);
+    // 충전과 내 계좌 이동은 txRow가 금액을 흐리게 쓴다 (홈과 같음, 합계에서도 빠짐).
+    ul.append(txRow(t, now, t.status === 'PARSE_FAILED', `#/r/${t.id}?back=/search`));
   }
   if (!r.results.length) box.append(h('p', { class: 'muted center pad', text: '찾은 기록이 없어요' }));
   if (r.count > r.results.length) box.append(h('p', { class: 'muted center pad', text: `최근 ${r.results.length}건까지만 보여요` }));

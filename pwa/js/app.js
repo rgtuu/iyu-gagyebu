@@ -597,11 +597,11 @@ function txRow(t, now, failed, to) {
     : Array.isArray(t.split) && t.split.length > 1 ? t.split.map((p) => catName(p.cat) + ' ' + won(p.amount).slice(1)).join(' / ')
       : catName(t.category_id && t.cat && t.cat !== 'none' ? t.cat : t.category_id); // 저장 칸이 있으면 서버가 정한 화면 카테고리 (편의점 커피는 카페)
   const sub = [t.merchant || src, cat, t.reason || memoAsReason ? '' : memo].filter(Boolean).join(' / ');
-  // 들어온 돈은 +. 색은 app.css (사용자 결정 2026-12-16).
+  // 들어온 돈은 +. 색은 app.css (사용자 결정 2026-12-16). 충전은 합계에 넣지 않아 흐리게 (2026-12-17).
   const incoming = isIncoming(t);
   const amtText = failed ? '₩?' : (incoming ? '+' : '') + won(Math.abs(t.amount));
   const amtClass = 'amt' + (t.kind === 'DEPOSIT' ? ' dep' : t.kind === 'REFUND' ? ' plus'
-    : t.kind === 'TRANSFER' ? (incoming ? ' moved' : ' moved-out') : '');
+    : t.kind === 'TRANSFER' ? (incoming ? ' moved' : ' moved-out') : t.kind === 'TOPUP' ? ' moved-out' : '');
   return h('li', null, h('button', {
     class: 'tx' + (failed ? ' failed' : '') + (t._queued ? ' queued' : ''),
     onclick: () => (local ? toast('아직 보내는 중이라 고칠 수 없어요') : go(to || `#/r/${t.id}`)),
