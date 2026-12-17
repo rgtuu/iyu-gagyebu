@@ -61,6 +61,15 @@ export function memoText(memo) {
 }
 
 /** 달력 칸 금액: 9,500 / 1.2만 / 120만 */
+/** 사본을 받은 지 얼마나 됐는지 (NFR-R06). */
+export function agoLabel(ms) {
+  const m = Math.floor(ms / 60000);
+  if (m < 1) return '방금 전 기록';
+  if (m < 60) return m + '분 전 기록';
+  const hr = Math.floor(m / 60);
+  return hr < 24 ? hr + '시간 전 기록' : Math.floor(hr / 24) + '일 전 기록';
+}
+
 export function shortWon(n) {
   const v = Math.abs(Math.round(Number(n) || 0));
   if (v < 10000) return String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ',');

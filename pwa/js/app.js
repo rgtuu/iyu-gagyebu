@@ -1,14 +1,14 @@
 // 가계부 PWA: 홈(#/), 기록 입력(#/r/<id>), 직접 입력(#/new), 설정(#/settings), 주간 보고(#/report).
 // 화면의 모든 글자는 textContent로 넣는다 (사용자 글자와 서버 글자를 HTML로 해석하지 않는다).
 
-import { won, timeLabel, isoKst, parseWonInput, memoText, shortWon, monthOf, shiftMonth, monthWeeks, dayLabel } from './format.js';
+import { won, timeLabel, isoKst, parseWonInput, memoText, shortWon, monthOf, shiftMonth, monthWeeks, dayLabel, agoLabel } from './format.js';
 import {
   SOURCE_LABEL, quickIcon, normalizeQuick, sameQuick, quickSyncPlan,
   RETRY_CODES, needsAmountCheck, needsAmount, isTopupCandidate,
   applyQueue, nextPendingId, parseRoute, flushQueue, newClientId,
   SETTLE, isSettled, serverHas, transferUndoKind, isIncoming, topCats, compareLine, groupByDay,
 } from './logic.js';
-import { call, isConfigured } from './api.js';
+import { call, isConfigured, getConfig } from './api.js';
 import { syncSwConfig, takePendingOpen } from './push.js';
 import { queueStore } from './queue.js';
 import { loadSavedFont } from './font.js';
@@ -35,6 +35,7 @@ const state = {
   months: {}, // 지난 달 응답 (메모리에만)
   calOpen: false,
   homeScroll: null, // 홈을 떠날 때 자리 (돌아오면 그 자리로)
+  listAt: null, // 지금 목록이 폰 사본이면 그 사본을 받은 때 (NFR-R06)
 };
 
 const app = document.getElementById('app');
@@ -216,17 +217,59 @@ async function refreshOps() {
   try { state.ops = await queueStore.all(); } catch (e) { state.ops = []; }
 }
 
+/* 직전 화면 사본 (NFR-R06): 이번 달과 지난달 응답을 폰에 두고 앱을 열면 먼저 그린다. 토큰은 여기 두지 않는다. */
+const KEY_CACHE = 'gb.cache';
+function readCache() {
+  try {
+    const c = JSON.parse(localStorage.getItem(KEY_CACHE) || 'null');
+    return c && c.url === getConfig().url ? c : null;
+  } catch (e) { return null; }
+}
+function saveCache() {
+  const cur = monthOf(Date.now());
+  const prev = shiftMonth(cur, -1);
+  const old = readCache() || {};
+  const p = state.months[prev];
+  const c = {
+    url: getConfig().url,
+    at: Date.now(),
+    list: state.list && state.list.month === cur ? state.list : null,
+    prev: p && p.month ? p : old.prev && old.prev.month === prev ? old.prev : null,
+  };
+  try { localStorage.setItem(KEY_CACHE, JSON.stringify(c)); } catch (e) { /* 자리가 없으면 사본 없이 */ }
+}
+function useCache() {
+  const c = readCache();
+  if (!c) return;
+  const cur = monthOf(Date.now());
+  const prev = shiftMonth(cur, -1);
+  for (const d of [c.list, c.prev]) {
+    if (!d || !d.month) continue;
+    if (d.month === cur && !state.list) { state.list = d; state.listAt = c.at; }
+    else if (d.month === prev && !state.months[prev]) state.months[prev] = d;
+  }
+}
+const sameData = (a, b) => !!a && JSON.stringify(a) === JSON.stringify(b);
+// 시트가 열려 있으면 다시 그리지 않는다 (고르는 중인 것을 덮지 않음). 저장하면 다시 그린다.
+const busy = () => document.documentElement.classList.contains('sheet-open');
+
+/** 서버에서 목록을 받는다. 화면을 다시 그려야 하면 true. */
 async function loadList() {
-  if (!isConfigured()) return;
+  if (!isConfigured()) return false;
   try {
     let r;
     try { r = await call('month'); } catch (e) { if (e.code !== 'unknown_action') throw e; r = await call('list'); }
+    const changed = !sameData(state.list, r);
     state.list = r;
     state.listError = null;
+    if (state.listAt) { state.listAt = null; document.querySelectorAll('.ago').forEach((x) => x.remove()); }
+    saveCache();
     if (Array.isArray(r.features)) try { localStorage.setItem(KEY_FEATURES, JSON.stringify(r.features)); } catch (e) { /* 다음에 */ }
     applyServerQuick(r.quick);
+    return changed;
   } catch (e) {
     state.listError = e.code || 'network';
+    return !state.list;
   }
 }
 
@@ -251,17 +294,21 @@ async function enqueue(action, body) {
 async function flush() {
   if (state.flushing || !isConfigured()) return;
   state.flushing = true;
+  let redraw = true;
   try {
+    const before = state.ops.length;
     const r = await flushQueue(queueStore, call);
     state.lastFlush = r;
     if (!r.stopped) await syncQuick();
     if (r.dropped.length) toast(`보내지 못한 작업 ${r.dropped.length}건을 버렸어요 (${r.dropped[0].code})`);
     await refreshOps();
+    // 보낼 것이 없었으면 홈을 건드리지 않는다 (NFR-R06).
+    redraw = before > 0 || r.dropped.length > 0 || state.ops.length !== before;
     if (r.sent > 0) await loadList();
     if (r.sent > 0 && parseRoute(location.hash).name === 'report') render();
   } finally {
     state.flushing = false;
-    if (parseRoute(location.hash).name === 'home') render();
+    if (redraw && parseRoute(location.hash).name === 'home' && !busy()) render();
   }
 }
 
@@ -353,10 +400,13 @@ function monthData() {
 
 async function loadMonth(m) {
   if (!isConfigured() || m === monthOf(Date.now())) return;
+  const old = state.months[m];
   try {
     state.months[m] = await call('month', { month: m });
-  } catch (e) { state.months[m] = { error: e.code || 'network' }; }
-  if (parseRoute(location.hash).name === 'home' && homeMonth() === m) render();
+    if (m === shiftMonth(monthOf(Date.now()), -1)) saveCache();
+  } catch (e) { if (!old || !old.month) state.months[m] = { error: e.code || 'network' }; }
+  if (sameData(old, state.months[m])) return;
+  if (parseRoute(location.hash).name === 'home' && homeMonth() === m && !busy()) render();
 }
 
 /** 그 달 기록에 아직 못 보낸 작업을 얹는다. */
@@ -370,6 +420,7 @@ function renderHome() {
   const v = view();
   const md = monthData();
   const main = h('main', { class: 'page has-fab' }, homeBar(true));
+  if (state.listAt && md === state.list) main.append(h('p', { class: 'ago', text: agoLabel(Date.now() - state.listAt) }));
   const err = md && md.error ? md.error : !md && state.list && !state.list.month ? 'old' : !md && !state.list ? state.listError : null;
   if (!md && !err || md && md.error === undefined && !md.month) {
     main.append(...homeSkeleton());
@@ -831,7 +882,7 @@ async function boot() {
   window.addEventListener('hashchange', render);
   window.addEventListener('online', flush);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') { openPending(); flush(); loadList().then(() => parseRoute(location.hash).name === 'home' && render()); }
+    if (document.visibilityState === 'visible') { openPending(); flush(); loadList().then((ch) => ch && parseRoute(location.hash).name === 'home' && !busy() && render()); }
   });
   setInterval(() => { if (state.ops.length || quickWaiting()) flush(); }, 30000);
   // 당겨서 새로고침 (FR-L15): 홈에서 시트가 닫혀 있을 때만.
@@ -844,9 +895,10 @@ async function boot() {
       if (parseRoute(location.hash).name === 'home') render();
     },
   });
+  if (isConfigured()) useCache();
   render();
-  await Promise.all([loadList(), loadCategories()]);
-  if (parseRoute(location.hash).name === 'home') render();
+  const [ch] = await Promise.all([loadList(), loadCategories()]);
+  if (ch && parseRoute(location.hash).name === 'home' && !busy()) render();
   flush();
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('./sw.js').catch(() => {});

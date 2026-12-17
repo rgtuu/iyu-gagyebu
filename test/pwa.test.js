@@ -383,7 +383,7 @@ test('보고 화면 파일이 서비스 워커 버전과 함께 올라감', () =
   const fs = require('node:fs');
   const root = path.join(__dirname, '..', 'pwa');
   const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-  assert.match(sw, /const VERSION = 'v38';/);
+  assert.match(sw, /const VERSION = 'v39';/);
   const rep = fs.readFileSync(path.join(root, 'js', 'report.js'), 'utf8');
   assert.ok(rep.includes('export async function renderReport'), '분석 화면 (FR-R31)');
   assert.ok(sw.includes("'./js/report.js'"), '보고 화면 파일도 오프라인 저장');
@@ -561,4 +561,16 @@ test('분석 (FR-R31, FR-R37): 이유별 횟수, 분석 화면 주소, 쌓인 �
   assert.equal(parseRoute('#/r/01JFAKEID0001?back=/report/c/in').back, '#/report/c/in');
   assert.equal(parseRoute('#/r/01JFAKEID0001?back=/report/c/../x').back, undefined);
   assert.deepEqual([monthsBetween(RECORDS_START, '2026-12'), monthsBetween(RECORDS_START, '2027-03')], [0, 3]);
+});
+
+test('직전 화면 사본: 받은 지 얼마나 됐는지 (NFR-R06)', async () => {
+  const { agoLabel } = await load('format.js');
+  assert.equal(agoLabel(20 * 1000), '방금 전 기록');
+  assert.equal(agoLabel(3 * 60000), '3분 전 기록');
+  assert.equal(agoLabel(125 * 60000), '2시간 전 기록');
+  assert.equal(agoLabel(50 * 3600000), '2일 전 기록');
+  const app = require('node:fs').readFileSync(path.join(__dirname, '..', 'pwa', 'js', 'app.js'), 'utf8');
+  // 사본에는 토큰을 두지 않는다 (주소만 비교용으로 둔다).
+  const save = app.slice(app.indexOf('function saveCache'), app.indexOf('function useCache'));
+  assert.doesNotMatch(save, /token/);
 });
