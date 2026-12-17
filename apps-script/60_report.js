@@ -48,7 +48,7 @@ function ruleFilledIds_(reports) {
   return ids;
 }
 
-// ---- 카테고리 8개로 옮기기 ----
+// ---- 카테고리 9개로 옮기기 ----
 
 /**
  * 카테고리 탭에 8개가 없으면 넣고, 8개가 아닌 것(처음 설치 때의 11개)은 지우지 않고 숨긴다.
@@ -61,13 +61,22 @@ function ensureCategorySet_(repo) {
   cats.forEach(function (c) { byId[c.id] = c; });
   var wanted = {};
   var changed = false;
+  var inserted = false;
   CATEGORY_SEED_.forEach(function (c, i) {
     wanted[c.id] = true;
     if (!byId[c.id]) {
       repo.insertCategory({ id: c.id, name: c.name, order: i + 1, hidden: false, is_discretionary: c.is_discretionary });
       changed = true;
+      inserted = true;
     }
   });
+  // 가운데에 새 카테고리가 끼면(자기계발, FR-R43) 있던 것의 순서 번호를 처음 값 순서로 다시 매긴다. 이름과 숨김은 그대로.
+  if (inserted) {
+    CATEGORY_SEED_.forEach(function (c, i) {
+      var e = byId[c.id];
+      if (e && !e.hidden && Number(e.order) !== i + 1) { e.order = i + 1; repo.updateCategory(e); }
+    });
+  }
   cats.forEach(function (c) {
     if (wanted[c.id] || c.hidden) return;
     c.hidden = true;
@@ -109,7 +118,8 @@ function readMerchantCats_(repo) {
 
 function rememberMerchant_(repo, merchant, categoryId, nowMs) {
   merchant = String(merchant || '').trim();
-  if (!merchant || categoryId === SETTLE_) return;
+  // 쿠팡은 주문마다 품목이 달라 가게로 기억하지 않는다 (FR-R38).
+  if (!merchant || categoryId === SETTLE_ || merchant === COUPANG_MERCHANT_) return;
   var map = readMerchantCats_(repo);
   delete map[merchant];
   var pairs = Object.keys(map).map(function (k) { return [k, map[k]]; });
@@ -120,7 +130,7 @@ function rememberMerchant_(repo, merchant, categoryId, nowMs) {
 
 /** 새로 들어오는 소비 기록에 기억한 카테고리를 붙인다. 읽지 못해도 기록은 그대로 만든다. */
 function applyMerchantMemory_(repo, tx) {
-  if (tx.category_id || !tx.merchant || (tx.kind !== 'PAYMENT' && tx.kind !== 'REFUND')) return;
+  if (tx.category_id || !tx.merchant || (tx.kind !== 'PAYMENT' && tx.kind !== 'REFUND') || tx.source === 'COUPANG') return;
   try {
     var cat = readMerchantCats_(repo)[String(tx.merchant).trim()];
     if (cat) tx.category_id = cat;
@@ -484,8 +494,7 @@ function saveReport_(ctx, startMs, opt) {
     repo.putReport(lastRow);
     refreshed = true;
   }
-  // 보고가 저장되면 알림 (같은 주는 한 번). 실패해도 보고는 그대로다.
-  try { onReportSavedForPush_(ctx, id); } catch (e) { console.error('push queue: ' + e); }
+  // 보고 알림은 2026-12-17에 없앴다 (FR-I15). 보고 글을 만들지 않는다 (FR-R36).
   var out = { ok: true, report: reportOut_(row), previous_refreshed: refreshed };
   if (prevRow) out.replaced = prevSource;
   return out;

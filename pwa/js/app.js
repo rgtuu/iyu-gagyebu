@@ -16,10 +16,10 @@ import { brandFor } from './brands.js';
 import { setupPull } from './pull.js';
 
 const KEY_CATS = 'gb.categories';
-// 주간 보고 카테고리 8개 (사용자 결정 2026-12-15). 서버 categories를 받으면 그것으로 바뀐다.
+// 카테고리 9개 (2026-12-15 결정에 자기계발을 더함, FR-R43). 서버 categories를 받으면 그것으로 바뀐다.
 const DEFAULT_CATS = [
   ['food', '식비'], ['cafe', '카페'], ['tobacco', '담배'], ['cvs', '편의점'],
-  ['shop', '쇼핑'], ['living', '생활'], ['sub', '구독'], ['other', '기타'],
+  ['shop', '쇼핑'], ['living', '생활'], ['sub', '구독'], ['self', '자기계발'], ['other', '기타'],
 ].map(([id, name], i) => ({ id, name, order: i + 1, hidden: false }));
 
 const state = {

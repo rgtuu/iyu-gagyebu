@@ -357,21 +357,36 @@ test('get: 기록 한 건, 읽기 토큰도 됨, 없으면 not_found', () => {
   assert.equal(env.post({ token: env.tokens.write, action: 'get', id: 'NOPE' }).error, 'not_found');
 });
 
-test('categories: 처음 요청 때 8개를 넣고 옛 11개는 숨김 (지우지 않음), 두 번째부터는 쓰지 않음', () => {
+test('categories: 처음 요청 때 9개를 넣고 옛 11개는 숨김 (지우지 않음), 두 번째부터는 쓰지 않음', () => {
   const env = makeEnv();
   const r = env.post({ token: env.tokens.read, action: 'categories' });
   const active = r.categories.filter((c) => !c.hidden);
-  assert.deepEqual(active.map((c) => c.name), ['식비', '카페', '담배', '편의점', '쇼핑', '생활', '구독', '기타']);
-  assert.deepEqual(active.map((c) => c.id), ['food', 'cafe', 'tobacco', 'cvs', 'shop', 'living', 'sub', 'other']);
-  assert.equal(r.categories.length, 19, '옛 11개가 숨겨진 채로 남음');
+  assert.deepEqual(active.map((c) => c.name), ['식비', '카페', '담배', '편의점', '쇼핑', '생활', '구독', '자기계발', '기타']);
+  assert.deepEqual(active.map((c) => c.id), ['food', 'cafe', 'tobacco', 'cvs', 'shop', 'living', 'sub', 'self', 'other']);
+  assert.equal(r.categories.length, 20, '옛 11개가 숨겨진 채로 남음');
   assert.ok(r.categories.filter((c) => c.hidden).every((c) => c.order > 100));
   const byId = Object.fromEntries(r.categories.map((c) => [c.id, c]));
   assert.equal(byId.food.is_discretionary, true);
   assert.equal(byId.living.is_discretionary, false);
   assert.equal(byId.other.is_discretionary, null);
   const before = JSON.stringify(env.repo.rows.categories);
-  assert.equal(env.get({ token: env.tokens.read, what: 'categories' }).categories.length, 19);
+  assert.equal(env.get({ token: env.tokens.read, what: 'categories' }).categories.length, 20);
   assert.equal(JSON.stringify(env.repo.rows.categories), before);
+});
+
+test('categories: 8개 시트에 자기계발을 기타 앞에 넣고 순서 번호만 다시 매김 (FR-R43)', () => {
+  const env = makeEnv();
+  env.repo.rows.categories = [];
+  const eight = env.core.CATEGORY_SEED_.filter((c) => c.id !== 'self');
+  eight.forEach((c, i) => env.repo.insertCategory({ id: c.id, name: c.name, order: i + 1, hidden: false, is_discretionary: c.is_discretionary }));
+  env.repo.insertCategory({ id: 'meal', name: '식당', order: 101, hidden: true, is_discretionary: null });
+  const r = env.post({ token: env.tokens.read, action: 'categories' });
+  const active = r.categories.filter((c) => !c.hidden);
+  assert.deepEqual(active.map((c) => [c.id, c.order]), [['food', 1], ['cafe', 2], ['tobacco', 3], ['cvs', 4], ['shop', 5], ['living', 6], ['sub', 7], ['self', 8], ['other', 9]]);
+  assert.equal(r.categories.find((c) => c.id === 'meal').order, 101, '숨긴 것은 그대로');
+  const before = JSON.stringify(env.repo.rows.categories);
+  env.post({ token: env.tokens.read, action: 'categories' });
+  assert.equal(JSON.stringify(env.repo.rows.categories), before, '두 번째부터는 쓰지 않음');
 });
 
 test('GET 동기화: 커서로 이어 받으면 빠짐도 겹침도 없음', () => {

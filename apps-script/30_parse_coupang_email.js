@@ -12,6 +12,7 @@
 
 var COUPANG_PARSER_VERSION_ = 'coupang_email@1';
 var COUPANG_SENDER_ = 'noreply@e.coupang.com';
+var COUPANG_MERCHANT_ = '쿠팡';
 var EMAIL_HEADER_RE_ = /^(from|to|cc|subject|date|보낸\s*사람|받는\s*사람|참조|제목|날짜)\s*[:：]\s*(.*)$/i;
 var RECIPIENT_START_RE_ = /받으시는\s*분|받는\s*분|수령인|배송지/;
 var AFTER_RECIPIENT_RE_ = /결제\s*정보|주문\s*상품|구매\s*상세\s*내역|상품\s*명|상품\s*가격|총\s*결제\s*금액|결제\s*수단/g;
@@ -37,7 +38,7 @@ function parseCoupangEmail_(rawText, meta, receivedAtMs) {
     parser_version: COUPANG_PARSER_VERSION_,
     kind: 'PAYMENT',
     source: 'COUPANG',
-    merchant: '쿠팡',
+    merchant: COUPANG_MERCHANT_,
     amount: null,
     occurred_at: kstIso_(receivedAtMs, false),
     pay_method: 'OTHER',

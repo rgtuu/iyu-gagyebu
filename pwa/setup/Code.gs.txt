@@ -160,7 +160,7 @@ var REASON_MAX_ = 200;
 var MEMO_MAX_ = 200;
 
 // is_discretionary: true = 줄일 수 있는 지출. null = 아직 정하지 않음.
-// 주간 보고용 카테고리 8개 (사용자 결정 2026-12-15). 새 시트는 이것으로 시작한다.
+// 카테고리 8개 (사용자 결정 2026-12-15)에 자기계발을 더해 9개 (2026-12-17). 새 시트는 이것으로 시작한다.
 var CATEGORY_SEED_ = [
   { id: 'food', name: '식비', is_discretionary: true },
   { id: 'cafe', name: '카페', is_discretionary: true },
@@ -169,6 +169,7 @@ var CATEGORY_SEED_ = [
   { id: 'shop', name: '쇼핑', is_discretionary: true },
   { id: 'living', name: '생활', is_discretionary: false },
   { id: 'sub', name: '구독', is_discretionary: false },
+  { id: 'self', name: '자기계발', is_discretionary: false }, // FR-R43 (2026-12-17): 책, 문제집, 강의, 시험비
   { id: 'other', name: '기타', is_discretionary: null }
 ];
 
@@ -411,6 +412,7 @@ function healSubscriptions_(ctx) {
 
 var COUPANG_PARSER_VERSION_ = 'coupang_email@1';
 var COUPANG_SENDER_ = 'noreply@e.coupang.com';
+var COUPANG_MERCHANT_ = '쿠팡';
 var EMAIL_HEADER_RE_ = /^(from|to|cc|subject|date|보낸\s*사람|받는\s*사람|참조|제목|날짜)\s*[:：]\s*(.*)$/i;
 var RECIPIENT_START_RE_ = /받으시는\s*분|받는\s*분|수령인|배송지/;
 var AFTER_RECIPIENT_RE_ = /결제\s*정보|주문\s*상품|구매\s*상세\s*내역|상품\s*명|상품\s*가격|총\s*결제\s*금액|결제\s*수단/g;
@@ -436,7 +438,7 @@ function parseCoupangEmail_(rawText, meta, receivedAtMs) {
     parser_version: COUPANG_PARSER_VERSION_,
     kind: 'PAYMENT',
     source: 'COUPANG',
-    merchant: '쿠팡',
+    merchant: COUPANG_MERCHANT_,
     amount: null,
     occurred_at: kstIso_(receivedAtMs, false),
     pay_method: 'OTHER',
@@ -758,6 +760,9 @@ function actions_() {
     report_rule: { need: 'report', run: actionReportRule_ },
     report_settings_set: { need: 'write', run: actionReportSettingsSet_ },
     report_get: { need: 'any', run: actionReportGet_ },
+    // 홈과 분석 화면, 검색 (55_month.js, 2026-12-17)
+    month: { need: 'read', run: actionMonth_ },
+    search: { need: 'read', run: actionSearch_ },
     report_token: { need: 'write', run: actionReportToken_ },
     // 웹 푸시 (70_push.js)
     push_key: { need: 'read', run: actionPushKey_ },
@@ -1090,6 +1095,11 @@ function byOccurredDesc_(a, b) {
  */
 function actionList_(req, ctx) {
   var all = ctx.repo.allTransactions().filter(function (t) { return !t.deleted; }).sort(byOccurredDesc_);
+  return listCore_(all, ctx);
+}
+
+/** list 응답. all은 지우지 않은 기록 전체(최신순). month도 같은 것을 함께 보낸다. */
+function listCore_(all, ctx) {
   var res = {
     ok: true,
     recent: all.slice(0, LIST_RECENT_),
@@ -1098,7 +1108,8 @@ function actionList_(req, ctx) {
     summary: spendSummary_(all, ctx.now(), claudeSettledIds_(safeReports_(ctx.repo))),
     hints: inputHints_(all),
     // 새 앱이 이 서버가 주간 보고, 정산, 내 계좌 이동을 아는지 알아보는 표시. 예전 서버는 이 키가 없다.
-    features: ['report', 'settle', 'transfer', 'report_settings'].concat(ctx.vapid ? ['push'] : []),
+    // month, search: 홈 달력과 분석 화면, 검색 (2026-12-17).
+    features: ['report', 'settle', 'transfer', 'report_settings', 'month', 'search'].concat(ctx.vapid ? ['push'] : []),
     report_settings: readReportSettings_(ctx.repo) // 담뱃값, 내 이름 (FR-R30)
   };
   // 빠른 버튼 목록을 같이 보낸다 (앱을 열 때 요청을 더 하지 않으려고). 못 읽으면 키를 빼서 앱이 가진 사본을 쓰게 한다.
@@ -1247,6 +1258,200 @@ function actionQuickSet_(req, ctx) {
   return { ok: true, quick: list, applied: true };
 }
 
+// ===== 55_month.js =====
+
+/**
+ * 홈과 분석 화면의 한 달 읽기, 그리고 검색 (2026-12-17, FR-L16, FR-L17, FR-R31~R35).
+ *
+ * 합계 기준은 홈 합계와 같다: 소비 = 결제와 환불 (isSpend_), 이번 달 합계 = 소비 - 정산 (0 아래로 안 내려감).
+ * 날짜 칸의 금액은 그날 소비와 들어온 돈이다 (정산은 날짜 칸에서 빼지 않고 위 합계에서만 뺀다).
+ * 카테고리가 빈 결제는 서버 규칙(ruleCategory_)으로 정한 카테고리로 센다. 화면 계산만이고 기록은 고치지 않는다.
+ */
+
+var MONTH_BIG_MIN_ = 20000;        // 큰 지출: 2만 원보다 크고
+var MONTH_BIG_TIMES_ = 5;          // 지난 4주 결제 중앙값의 5배보다 큰 결제 (FR-L16)
+var MONTH_BIG_DAYS_ = 28;
+var SEARCH_Q_MAX_ = 30;
+var SEARCH_SHOW_ = 200;
+
+/** 'YYYY-MM' -> 그 달 1일 00:00 (한국 시각) 밀리초. 아니면 NaN. */
+function parseMonthId_(s) {
+  var m = /^(\d{4})-(\d{2})$/.exec(String(s || ''));
+  if (!m) return NaN;
+  var mo = Number(m[2]);
+  if (mo < 1 || mo > 12) return NaN;
+  return Date.UTC(Number(m[1]), mo - 1, 1) - KST_OFFSET_MS_;
+}
+
+function monthStartOf_(ms) {
+  var p = kstParts_(ms);
+  return Date.UTC(p.y, p.mo - 1, 1) - KST_OFFSET_MS_;
+}
+
+/** 그 달 다음 달 1일. */
+function nextMonthStart_(startMs) {
+  var p = kstParts_(startMs);
+  return Date.UTC(p.y, p.mo, 1) - KST_OFFSET_MS_;
+}
+
+function monthId_(startMs) {
+  var p = kstParts_(startMs);
+  return p.y + '-' + pad_(p.mo);
+}
+
+function median_(nums) {
+  if (!nums.length) return 0;
+  var a = nums.slice().sort(function (x, y) { return x - y; });
+  var h = Math.floor(a.length / 2);
+  return a.length % 2 ? a[h] : (a[h - 1] + a[h]) / 2;
+}
+
+/** 소비 기록의 화면용 카테고리: 기록, 옛 id, 가게 기억, 그다음 서버 규칙. 모르면 'none'. */
+function displayCategory_(t, env) {
+  var c = resolveCategory_(t, env.activeIds, env.merchantCats);
+  if (c !== NONE_CAT_) return c;
+  return ruleCategory_(t, env) || NONE_CAT_;
+}
+
+/** [fromMs, toMs) 의 소비, 정산, 들어온 돈. total = max(0, 소비 - 정산). */
+function rangeTotals_(all, fromMs, toMs, env) {
+  var r = { spend: 0, settled: 0, income: 0, total: 0 };
+  all.forEach(function (t) {
+    var at = Date.parse(t.occurred_at);
+    if (isNaN(at) || at < fromMs || at >= toMs) return;
+    var amount = Number(t.amount) || 0;
+    if (isSpend_(t)) r.spend += amount;
+    else if (t.kind === 'DEPOSIT') {
+      if (isUserSettled_(t) || env.claudeIds[t.id]) r.settled += amount;
+      else r.income += amount;
+    }
+  });
+  r.total = Math.max(0, r.spend - r.settled);
+  return r;
+}
+
+/** 큰 지출 기준 금액. 기록이 4주보다 적으면 2만 원. */
+function bigSpendMin_(all, nowMs) {
+  var first = Infinity;
+  all.forEach(function (t) { var at = Date.parse(t.occurred_at); if (!isNaN(at) && at < first) first = at; });
+  if (!(first <= nowMs - MONTH_BIG_DAYS_ * DAY_MS_)) return MONTH_BIG_MIN_;
+  var from = nowMs - MONTH_BIG_DAYS_ * DAY_MS_;
+  var amounts = all.filter(function (t) {
+    var at = Date.parse(t.occurred_at);
+    return t.kind === 'PAYMENT' && at >= from && at < nowMs;
+  }).map(function (t) { return Number(t.amount) || 0; });
+  return Math.max(MONTH_BIG_MIN_, MONTH_BIG_TIMES_ * median_(amounts));
+}
+
+/**
+ * month (읽기 토큰): 홈 한 번에 필요한 것 전부. list 응답(pending, summary, quick, features ...)에 더해
+ * { month, days_in_month, today (그 달이 이번 달이면 오늘 날짜, 아니면 0), categories,
+ *   total, spend, settled, income, by_category: [{ id, name, amount }] (큰 순서, 0원 뺌),
+ *   days: [{ out, in, pending, big }] (1일부터), big_min,
+ *   prev: { month, days: [날마다 소비], same_time: 지난달 같은 때까지 합계 | null (기록이 모자라면 null) },
+ *   transactions: 그 달 기록 최신순 (소비에는 cat, 담배를 나눈 결제에는 split) }
+ * { month?: 'YYYY-MM' } 앞으로 올 달은 bad_month.
+ */
+function actionMonth_(req, ctx) {
+  var now = ctx.now();
+  var curStart = monthStartOf_(now);
+  var startMs = req.month === undefined || req.month === null || req.month === '' ? curStart : parseMonthId_(req.month);
+  if (isNaN(startMs) || startMs > curStart) return fail_('bad_month');
+  var endMs = nextMonthStart_(startMs);
+  var prevStart = monthStartOf_(startMs - DAY_MS_);
+  var all = ctx.repo.allTransactions().filter(function (t) { return !t.deleted; }).sort(byOccurredDesc_);
+  var res = listCore_(all, ctx);
+  var env = reportEnv_(ctx.repo);
+  var nDays = Math.round((endMs - startMs) / DAY_MS_);
+  var nPrev = Math.round((startMs - prevStart) / DAY_MS_);
+  var bigMin = bigSpendMin_(all, now);
+  var days = [];
+  var prevDays = [];
+  var i;
+  for (i = 0; i < nDays; i++) days.push({ out: 0, 'in': 0, pending: 0, big: false });
+  for (i = 0; i < nPrev; i++) prevDays.push(0);
+  var byCat = {};
+  var txs = [];
+  var first = Infinity;
+  all.forEach(function (t) {
+    var at = Date.parse(t.occurred_at);
+    if (isNaN(at)) return;
+    if (at < first) first = at;
+    var amount = Number(t.amount) || 0;
+    if (at >= prevStart && at < startMs && isSpend_(t)) prevDays[Math.floor((at - prevStart) / DAY_MS_)] += amount;
+    if (at < startMs || at >= endMs) return;
+    var day = days[Math.floor((at - startMs) / DAY_MS_)];
+    var o = {};
+    Object.keys(t).forEach(function (k) { o[k] = t[k]; });
+    if (isSpend_(t)) {
+      day.out += amount;
+      if (t.kind === 'PAYMENT' && amount > bigMin) day.big = true;
+      var cat = displayCategory_(t, env);
+      var parts = categoryParts_(t, cat, env);
+      parts.forEach(function (p) { byCat[p.cat] = (byCat[p.cat] || 0) + p.amount; });
+      o.cat = parts.length === 1 ? parts[0].cat : cat;
+      if (parts.length > 1) o.split = parts;
+    } else if (t.kind === 'DEPOSIT' && !isUserSettled_(t) && !env.claudeIds[t.id]) {
+      day['in'] += amount;
+    }
+    if (t.status === 'PENDING_REASON') day.pending += 1;
+    txs.push(o);
+  });
+  var tot = rangeTotals_(all, startMs, endMs, env);
+  // 지난달 비교: 지난달 1일부터 기록이 있을 때만 (FR-R32). 이번 달은 지난달 같은 날 같은 시각까지, 지난 달은 한 달 전체.
+  var sameTime = null;
+  if (first <= prevStart + DAY_MS_) {
+    var cut = startMs === curStart ? Math.min(prevStart + (now - startMs), startMs) : startMs;
+    sameTime = rangeTotals_(all, prevStart, cut, env).total;
+  }
+  var names = { none: '미분류' };
+  env.cats.forEach(function (c) { names[c.id] = c.name; });
+  res.month = monthId_(startMs);
+  res.days_in_month = nDays;
+  res.today = startMs === curStart ? kstParts_(now).d : 0;
+  res.categories = env.cats;
+  res.total = tot.total;
+  res.spend = tot.spend;
+  res.settled = tot.settled;
+  res.income = tot.income;
+  res.by_category = Object.keys(byCat).filter(function (k) { return byCat[k] !== 0; })
+    .map(function (k) { return { id: k, name: names[k] || k, amount: byCat[k] }; })
+    .sort(function (a, b) { return b.amount - a.amount; });
+  res.days = days;
+  res.big_min = bigMin;
+  res.prev = { month: monthId_(prevStart), days: prevDays, same_time: sameTime };
+  res.transactions = txs;
+  return res;
+}
+
+/** 검색용으로 글자를 맞춘다: 소문자, 띄어쓰기 없앰. */
+function searchNorm_(s) {
+  return String(s || '').toLowerCase().replace(/\s+/g, '');
+}
+
+/** 기록에서 찾을 글자: 가게, 이유, 메모 (쿠팡은 결제 수단을 뺀 상품명). */
+function searchHay_(t) {
+  var memo = t.source === 'COUPANG' ? coupangFirstItem_(t.memo) + ' ' + String(t.memo || '').split(' / 결제:')[0] : t.memo;
+  return searchNorm_(t.merchant) + '\n' + searchNorm_(t.reason) + '\n' + searchNorm_(memo);
+}
+
+/**
+ * search (읽기 토큰): 지운 기록을 뺀 전체 기간에서 가게, 이유, 메모를 찾는다 (FR-L17).
+ * { q: 1~30자 } -> { q, count, total (나간 돈만), results: 최신순 200건 }
+ * 검색어는 글자로만 비교한다 (정규식으로 해석하지 않음).
+ */
+function actionSearch_(req, ctx) {
+  if (typeof req.q !== 'string') return fail_('bad_q');
+  var q = searchNorm_(req.q);
+  if (!q || req.q.length > SEARCH_Q_MAX_) return fail_('bad_q');
+  var hits = ctx.repo.allTransactions().filter(function (t) {
+    return !t.deleted && searchHay_(t).indexOf(q) >= 0;
+  }).sort(byOccurredDesc_);
+  var total = 0;
+  hits.forEach(function (t) { if (isSpend_(t)) total += Number(t.amount) || 0; });
+  return { ok: true, q: req.q, count: hits.length, total: total, results: hits.slice(0, SEARCH_SHOW_) };
+}
+
 // ===== 60_report.js =====
 
 /**
@@ -1299,7 +1504,7 @@ function ruleFilledIds_(reports) {
   return ids;
 }
 
-// ---- 카테고리 8개로 옮기기 ----
+// ---- 카테고리 9개로 옮기기 ----
 
 /**
  * 카테고리 탭에 8개가 없으면 넣고, 8개가 아닌 것(처음 설치 때의 11개)은 지우지 않고 숨긴다.
@@ -1312,13 +1517,22 @@ function ensureCategorySet_(repo) {
   cats.forEach(function (c) { byId[c.id] = c; });
   var wanted = {};
   var changed = false;
+  var inserted = false;
   CATEGORY_SEED_.forEach(function (c, i) {
     wanted[c.id] = true;
     if (!byId[c.id]) {
       repo.insertCategory({ id: c.id, name: c.name, order: i + 1, hidden: false, is_discretionary: c.is_discretionary });
       changed = true;
+      inserted = true;
     }
   });
+  // 가운데에 새 카테고리가 끼면(자기계발, FR-R43) 있던 것의 순서 번호를 처음 값 순서로 다시 매긴다. 이름과 숨김은 그대로.
+  if (inserted) {
+    CATEGORY_SEED_.forEach(function (c, i) {
+      var e = byId[c.id];
+      if (e && !e.hidden && Number(e.order) !== i + 1) { e.order = i + 1; repo.updateCategory(e); }
+    });
+  }
   cats.forEach(function (c) {
     if (wanted[c.id] || c.hidden) return;
     c.hidden = true;
@@ -1360,7 +1574,8 @@ function readMerchantCats_(repo) {
 
 function rememberMerchant_(repo, merchant, categoryId, nowMs) {
   merchant = String(merchant || '').trim();
-  if (!merchant || categoryId === SETTLE_) return;
+  // 쿠팡은 주문마다 품목이 달라 가게로 기억하지 않는다 (FR-R38).
+  if (!merchant || categoryId === SETTLE_ || merchant === COUPANG_MERCHANT_) return;
   var map = readMerchantCats_(repo);
   delete map[merchant];
   var pairs = Object.keys(map).map(function (k) { return [k, map[k]]; });
@@ -1371,7 +1586,7 @@ function rememberMerchant_(repo, merchant, categoryId, nowMs) {
 
 /** 새로 들어오는 소비 기록에 기억한 카테고리를 붙인다. 읽지 못해도 기록은 그대로 만든다. */
 function applyMerchantMemory_(repo, tx) {
-  if (tx.category_id || !tx.merchant || (tx.kind !== 'PAYMENT' && tx.kind !== 'REFUND')) return;
+  if (tx.category_id || !tx.merchant || (tx.kind !== 'PAYMENT' && tx.kind !== 'REFUND') || tx.source === 'COUPANG') return;
   try {
     var cat = readMerchantCats_(repo)[String(tx.merchant).trim()];
     if (cat) tx.category_id = cat;
@@ -1735,8 +1950,7 @@ function saveReport_(ctx, startMs, opt) {
     repo.putReport(lastRow);
     refreshed = true;
   }
-  // 보고가 저장되면 알림 (같은 주는 한 번). 실패해도 보고는 그대로다.
-  try { onReportSavedForPush_(ctx, id); } catch (e) { console.error('push queue: ' + e); }
+  // 보고 알림은 2026-12-17에 없앴다 (FR-I15). 보고 글을 만들지 않는다 (FR-R36).
   var out = { ok: true, report: reportOut_(row), previous_refreshed: refreshed };
   if (prevRow) out.replaced = prevSource;
   return out;
@@ -1919,6 +2133,9 @@ function actionReportSettingsSet_(req, ctx) {
 // ===== 65_report_rule.js =====
 
 /**
+ * 서버 규칙 카테고리 채우기 (FR-R21). 2026-12-17부터 일요일 밤에는 빈 카테고리만 채우고 보고 글과 알림은 만들지 않는다
+ * (FR-R36, FR-I15). 아래는 12월 16일의 설명이고 report_rule 동작(손으로 부를 때)은 그대로 남겼다.
+ *
  * 서버 규칙 보고 (FR-R21, 12월 16일 결정).
  *
  * 주간 보고는 두 곳이 차례로 맡는다 (클라우드 루틴은 12월 16일 껐다). 서로 실패를 바로 알릴 수 없어서 시간으로 나눈다.
@@ -1936,8 +2153,10 @@ var RULE_START_MIN_ = 21 * 60 + 20; // 일요일 21:20 (한국 시각)
 var RULE_CHECK_LIST_MAX_ = 8;
 
 // 낱말 규칙. 가게 이름은 은행 문자에서 잘려 오므로 앞부분이나 일부로 맞춘다. 순서대로 처음 맞는 것.
+var SELF_WORDS_ = ['책', '문제집', '모의고사', '교재', '강의', '인강', '토익', '자격증', '수험서', '기출', '교보문고', '영풍문고', '알라딘', '예스24'];
 var RULE_WORDS_ = [
   { cat: 'tobacco', words: ['담배', '전자담배', '아이코스', '릴하이브리드'] },
+  { cat: 'self', words: SELF_WORDS_ }, // FR-R43
   { cat: 'cafe', words: ['카페', '커피', '스타벅스', '메가엠지씨', '메가커피', '이디야', '투썸', '빽다방', '컴포즈', '할리스',
     '폴바셋', '공차', '라떼', '아메리카노', '블루보틀', '더벤티', '매머드'] },
   { cat: 'cvs', words: ['편의점', 'GS25', '지에스25', '씨유', '세븐일레븐', '코리아세븐', '이마트24', '미니스톱'] },
@@ -1949,17 +2168,49 @@ var RULE_WORDS_ = [
   { cat: 'shop', words: ['쿠팡', '무신사', '올리브영', '지그재그', '에이블리', '29cm', '네이버페이'] }
 ];
 
+// 쿠팡 상품명 낱말 (FR-R38). 순서대로 처음 맞는 것, 못 맞으면 쇼핑.
+var COUPANG_WORDS_ = [
+  { cat: 'self', words: SELF_WORDS_ },
+  { cat: 'food', words: ['생수', '라면', '즉석밥', '햇반', '과자', '우유', '커피', '음료', '두유', '김치', '쌀', '계란', '달걀',
+    '닭가슴살', '견과', '시리얼', '젤리', '초콜릿', '간식', '식품', '주스', '탄산수', '콜라', '사이다', '프로틴', '만두', '소시지',
+    '참치', '스팸', '도시락', '반찬', '고기', '삼겹', '과일', '바나나', '사과', '귤', '빵', '아이스크림', '컵밥', '국수', '밀키트'] },
+  { cat: 'living', words: ['휴지', '화장지', '물티슈', '세제', '섬유유연제', '샴푸', '린스', '바디워시', '치약', '칫솔', '비누',
+    '키친타올', '종이컵', '수세미', '쓰레기봉투', '지퍼백', '건전지', '마스크', '생리대', '면도', '방향제', '청소', '락스',
+    '세정제', '핸드워시', '영양제', '비타민', '밴드', '렌즈'] }
+];
+// 「책상」 「책장」은 책이 아니다.
+var COUPANG_NOT_SELF_ = /책상|책장|책꽂이|책받침/g;
+
+/** 쿠팡 메모 「첫 상품명 외 N건 / 결제: …」에서 첫 상품명. */
+function coupangFirstItem_(memo) {
+  return String(memo || '').split(' / 결제:')[0].replace(/\s외\s\d+건$/, '').trim();
+}
+
+/** 쿠팡 기록의 카테고리: 첫 상품명 낱말로 식비, 생활, 자기계발을 보고 못 정하면 쇼핑 (FR-R38). */
+function coupangCategory_(t, env) {
+  var name = coupangFirstItem_(t.memo).toUpperCase().replace(/\s+/g, '');
+  for (var i = 0; i < COUPANG_WORDS_.length; i++) {
+    var r = COUPANG_WORDS_[i];
+    if (!env.activeIds[r.cat]) continue;
+    var hay = r.cat === 'self' ? name.replace(COUPANG_NOT_SELF_, '') : name;
+    for (var j = 0; j < r.words.length; j++) {
+      if (hay.indexOf(r.words[j].toUpperCase()) >= 0) return r.cat;
+    }
+  }
+  return env.activeIds.shop ? 'shop' : '';
+}
+
 /** 'CU' 처럼 짧은 영문은 낱말 일부로 맞추면 틀리기 쉬워 가게 이름 맨 앞에서만 본다. */
 var RULE_PREFIX_ = [{ cat: 'cvs', re: /^CU(\s|$|[^A-Za-z])/i }];
 
 /** 기록 한 건을 규칙으로 묶는다. 못 묶으면 ''. */
 function ruleCategory_(t, env) {
   var merchant = String(t.merchant || '').trim();
+  if (t.source === 'COUPANG') return coupangCategory_(t, env); // 가게 기억보다 상품명 (FR-R38)
   var m = env.merchantCats[merchant];
   if (m && env.activeIds[m]) return m;
   var sub = subscriptionFor_(t);
   if (sub && env.activeIds[sub.category_id]) return sub.category_id;
-  if (t.source === 'COUPANG' && env.activeIds.shop) return 'shop';
   for (var p = 0; p < RULE_PREFIX_.length; p++) {
     if (RULE_PREFIX_[p].re.test(merchant) && env.activeIds[RULE_PREFIX_[p].cat]) return RULE_PREFIX_[p].cat;
   }
@@ -1986,12 +2237,10 @@ function shortTxLabel_(t) {
   return p.mo + '/' + p.d + ' ' + who + ' ' + wonText_(t.amount);
 }
 
-/** 규칙 보고의 글. 숫자만 짧게. */
-function ruleReportText_(w, prev) {
+/** 규칙 보고의 글. 숫자만 짧게. 지난주 비교 문장은 2026-12-17에 뺐다 (사용자 결정 5번). */
+function ruleReportText_(w) {
   var lines = ['Claude가 이번 주 보고를 쓰지 못해 서버가 숫자만 정리했습니다.'];
-  var diff = w.total - prev.total;
-  var cmp = diff === 0 ? '지난주와 같습니다' : '지난주보다 ' + wonText_(Math.abs(diff)) + (diff > 0 ? ' 많습니다' : ' 적습니다');
-  lines.push('이번 주에 ' + wonText_(w.total) + '을 썼고 ' + cmp + '.');
+  lines.push('이번 주에 ' + wonText_(w.total) + '을 썼습니다.');
   var top = (w.by_category || []).filter(function (c) { return c.amount > 0 && c.id !== NONE_CAT_; })[0];
   if (top) lines.push('가장 많이 쓴 곳은 ' + top.name + ' ' + wonText_(top.amount) + '입니다.');
   if (w.income > 0) lines.push('들어온 돈은 ' + wonText_(w.income) + '입니다.');
@@ -2020,17 +2269,13 @@ function ruleCheckItems_(weekTxs, unknown, env) {
 function planRuleReport_(ctx, startMs, env) {
   var endMs = startMs + 7 * DAY_MS_;
   var all = liveTransactions_(ctx.repo);
-  var picks = {};
-  var unknown = [];
   var weekTxs = all.filter(function (t) {
     var at = Date.parse(t.occurred_at);
     return !isNaN(at) && at >= startMs && at < endMs;
   }).sort(function (a, b) { return Date.parse(a.occurred_at) - Date.parse(b.occurred_at); });
-  weekTxs.forEach(function (t) {
-    if ((t.kind !== 'PAYMENT' && t.kind !== 'REFUND') || t.category_id) return;
-    var c = ruleCategory_(t, env);
-    if (c) picks[t.id] = c; else unknown.push(t);
-  });
+  var pk = pickRuleCategories_(weekTxs, env);
+  var picks = pk.picks;
+  var unknown = pk.unknown;
   var filled = all.map(function (t) {
     if (!picks[t.id]) return t;
     var o = {};
@@ -2039,11 +2284,45 @@ function planRuleReport_(ctx, startMs, env) {
     return o;
   });
   var w = computeWeek_(filled, startMs, env);
-  var prev = computeWeek_(filled, startMs - 7 * DAY_MS_, env);
   return {
     picks: picks, unknown: unknown, weekTxs: weekTxs, week: w,
-    text: ruleReportText_(w, prev), checks: ruleCheckItems_(weekTxs, unknown, env)
+    text: ruleReportText_(w), checks: ruleCheckItems_(weekTxs, unknown, env)
   };
+}
+
+/** 카테고리가 빈 결제와 환불을 규칙으로 묶는다. -> { picks: {id: 카테고리}, unknown: [기록] } */
+function pickRuleCategories_(txs, env) {
+  var picks = {};
+  var unknown = [];
+  txs.forEach(function (t) {
+    if (t.deleted || (t.kind !== 'PAYMENT' && t.kind !== 'REFUND') || t.category_id) return;
+    var c = ruleCategory_(t, env);
+    if (c) picks[t.id] = c; else unknown.push(t);
+  });
+  return { picks: picks, unknown: unknown };
+}
+
+/**
+ * 그 주의 빈 카테고리만 규칙으로 채운다 (FR-R21, 2026-12-17). 보고 줄, 확인할 것, 알림은 만들지 않는다.
+ * 사용자가 고친 카테고리와 정산은 건드리지 않는다. -> { ok, ran: true, week, categorized, unknown }
+ */
+function fillRuleCategories_(ctx, startMs) {
+  var repo = ctx.repo;
+  var env = reportEnv_(repo);
+  var endMs = startMs + 7 * DAY_MS_;
+  var weekTxs = liveTransactions_(repo).filter(function (t) {
+    var at = Date.parse(t.occurred_at);
+    return !isNaN(at) && at >= startMs && at < endMs;
+  });
+  var pk = pickRuleCategories_(weekTxs, env);
+  var stamp = kstIso_(ctx.now(), true);
+  var changed = weekTxs.filter(function (t) { return pk.picks[t.id]; });
+  changed.forEach(function (t) { t.category_id = pk.picks[t.id]; t.updated_at = stamp; });
+  if (changed.length) {
+    if (repo.updateTransactions) repo.updateTransactions(changed);
+    else changed.forEach(function (t) { repo.updateTransaction(t); });
+  }
+  return { ok: true, ran: true, week: weekId_(startMs), categorized: changed.length, unknown: pk.unknown.length };
 }
 
 /**
@@ -2106,9 +2385,12 @@ function actionReportRule_(req, ctx) {
   return runRuleReport_(ctx, startMs);
 }
 
+var RULE_FILL_KEY_ = 'rule_fill_week';
+
 /**
- * 10분마다 불린다. 일요일 21:20 ~ 24:00에는 이번 주, 월요일에는 지난주(일요일에 못 쓴 경우) 보고가
- * 없을 때만 규칙 보고를 쓴다. 그 밖의 시간이나 보고가 있으면 { ok, ran: false }.
+ * 10분마다 불린다. 일요일 21:20 ~ 24:00에는 이번 주, 월요일에는 지난주(일요일에 못 한 경우)의 빈 카테고리를
+ * 규칙으로 채운다 (FR-R14, FR-R21). 한 주는 한 번만 (settings rule_fill_week). 보고 글은 쓰지 않는다 (2026-12-17).
+ * 그 밖의 시간이나 이미 채운 주면 { ok, ran: false }.
  */
 function reportFallbackTick_(ctx) {
   var now = ctx.now();
@@ -2119,9 +2401,12 @@ function reportFallbackTick_(ctx) {
   if (dow === 0 && p.h * 60 + p.mi >= RULE_START_MIN_) target = cur;
   else if (dow === 1) target = cur - 7 * DAY_MS_;
   else return { ok: true, ran: false };
-  var reports = safeReports_(ctx.repo);
-  if (findReport_(reports, weekId_(target))) return { ok: true, ran: false };
-  return runRuleReport_(ctx, target);
+  var id = weekId_(target);
+  var done = ctx.repo.getSetting(RULE_FILL_KEY_);
+  if (done && done.value === id) return { ok: true, ran: false };
+  var res = fillRuleCategories_(ctx, target);
+  ctx.repo.putSetting({ key: RULE_FILL_KEY_, value: id, updated_at: kstIso_(ctx.now(), true) });
+  return res;
 }
 
 // ===== 70_push.js =====

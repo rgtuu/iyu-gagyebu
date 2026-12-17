@@ -54,7 +54,7 @@ test('보고 토큰이 없으면 보고 토큰 역할만 없고 나머지는 그
   assert.equal(env.post({ token: '', action: 'report_data' }).error, 'unauthorized');
 });
 
-test('report_data: 그 주 기록과 앞 7일 기록, 카테고리 8개, 서버 합계', () => {
+test('report_data: 그 주 기록과 앞 7일 기록, 카테고리 9개, 서버 합계', () => {
   const { make, call } = setup();
   make(9000, '2026-12-10T12:00:00+09:00', { merchant: '김밥천국' }); // 지난주 (정산 맞추기용)
   make(4500, '2026-12-15T09:00:00+09:00', { merchant: '스타벅스', reason: '커피' });
@@ -65,7 +65,7 @@ test('report_data: 그 주 기록과 앞 7일 기록, 카테고리 8개, 서버 
   assert.equal(r.ok, true);
   assert.equal(r.week, '2026-12-14');
   assert.equal(r.week_end, '2026-12-20');
-  assert.deepEqual(r.categories.map((c) => c.name), ['식비', '카페', '담배', '편의점', '쇼핑', '생활', '구독', '기타']);
+  assert.deepEqual(r.categories.map((c) => c.name), ['식비', '카페', '담배', '편의점', '쇼핑', '생활', '구독', '자기계발', '기타']);
   assert.equal(r.transactions.length, 4);
   assert.deepEqual(r.transactions.map((t) => t.in_week), [false, true, true, true]);
   assert.equal(r.transactions[0].dedupe_key, undefined, '내부 칸은 보내지 않음');
@@ -151,7 +151,7 @@ test('정산: 사용자가 누르면 입금 카테고리 칸에 「정산」, �
   // list는 입금 줄의 정산을 이유 힌트에 넣지 않는다
   const l = env.post({ token: w, action: 'list' });
   assert.equal(l.hints.reasons.includes('고기 나눈 거'), false);
-  assert.deepEqual(l.features, ['report', 'settle', 'transfer', 'report_settings']);
+  assert.deepEqual(l.features, ['report', 'settle', 'transfer', 'report_settings', 'month', 'search']);
 });
 
 test('홈 합계: 오늘과 이번 주는 사용자 정산만, 이번 달은 Claude 정산도 뺌. 입금과 이동은 소비가 아님', () => {
@@ -254,7 +254,7 @@ test('report_get: 최근 5주 합계와 고른 주의 카테고리 막대 (큰 �
   assert.equal(r.weeks[4].has_report, false);
   assert.equal(r.detail.week, '2026-12-14');
   assert.deepEqual(r.detail.by_category.slice(0, 3).map((c) => [c.name, c.amount]), [['식비', 12000], ['카페', 4500], ['미분류', 3000]]);
-  assert.equal(r.detail.by_category.length, 9);
+  assert.equal(r.detail.by_category.length, 10);
   assert.equal(r.detail.report, null);
   assert.equal(r.detail.transactions.length, 3);
   assert.equal(r.detail.transactions.find((t) => t.merchant === '모름').cat, 'none');

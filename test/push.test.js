@@ -227,19 +227,14 @@ test('구독 (FR-H12): 배달의민족 구독료는 즉시 알림도 밤 10시 �
   assert.equal(env.repo.allTransactions()[0].status, 'DONE');
 });
 
-test('주간 보고: 저장되면 한 번 보내고, 누르면 보고 화면', () => {
+test('주간 보고: 저장해도 알림을 보내지 않음 (FR-I15 없앰, 2026-12-17)', () => {
   const env = pushEnv('2026-12-20T21:02:00+09:00');
   env.tokens.report = crypto.randomBytes(32).toString('hex');
   subscribe(env);
   const save = () => env.post({ token: env.tokens.report, action: 'report_save', week: '2026-12-14', text: '이번 주 보고' });
   assert.equal(save().ok, true);
   env.runJobs();
-  assert.equal(env.sent.length, 1);
-  const n = env.w({ action: 'push_note' }).note;
-  assert.deepEqual([n.text, n.url], ['이번 주 보고가 도착했습니다.', '#/report']);
-  assert.equal(save().ok, true);
-  env.runJobs();
-  assert.equal(env.sent.length, 1, '같은 주는 한 번');
+  assert.equal(env.sent.length, 0);
 });
 
 test('push_note: 두 건이 오면 한 건씩 차례로, 남은 게 없으면 마지막 것', () => {

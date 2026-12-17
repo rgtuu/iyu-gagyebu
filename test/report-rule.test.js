@@ -130,11 +130,58 @@ test('10분 확인: 일요일 21:20 전과 화~토는 하지 않고, 월요일�
   assert.equal(tick().ran, false);
 });
 
-test('10분 확인: 일요일에 못 썼으면 월요일에 지난주 보고를 씀 (빈 주는 0원)', () => {
-  const { env, tick } = setup('2026-12-21T00:10:00+09:00');
+test('10분 확인: 일요일에 못 했으면 월요일에 지난주 빈 카테고리를 채움 (보고 줄은 만들지 않음, 2026-12-17)', () => {
+  const { env, make, tx, tick } = setup('2026-12-21T00:10:00+09:00');
+  const a = make(4500, '2026-12-19T09:00:00+09:00', { merchant: '메가MGC커피' });
+  const b = make(3000, '2026-12-19T10:00:00+09:00', { merchant: '단골집', category_id: 'food' });
   const r = tick();
-  assert.deepEqual([r.ran, r.week, r.report.total], [true, '2026-12-14', 0]);
-  assert.match(r.report.text, /0원/);
+  assert.deepEqual([r.ran, r.week, r.categorized, r.unknown], [true, '2026-12-14', 1, 0]);
+  assert.equal(tx(a.id).category_id, 'cafe');
+  assert.equal(tx(b.id).category_id, 'food');
+  assert.equal(env.repo.listReports().length, 0, '보고 줄 없음');
+  assert.equal(env.repo.getSetting('rule_fill_week').value, '2026-12-14');
+  env.clock.t = Date.parse('2026-12-21T00:20:00+09:00');
+  assert.equal(tick().ran, false, '한 주는 한 번');
+});
+
+test('보고가 이미 있는 주도 빈 카테고리는 채우고 보고 줄은 그대로', () => {
+  const { env, make, call, tx, tick } = setup('2026-12-20T21:00:00+09:00');
+  const a = make(2000, '2026-12-17T07:41:00+09:00', { merchant: '메가MGC커피' });
+  call('report_save', { text: 'PC 보고', source: 'pc' });
+  const before = JSON.stringify(env.repo.rows.reports);
+  env.clock.t = Date.parse('2026-12-20T21:20:00+09:00');
+  assert.equal(tick().categorized, 1);
+  assert.equal(tx(a.id).category_id, 'cafe');
+  assert.equal(JSON.stringify(env.repo.rows.reports), before);
+});
+
+test('쿠팡은 첫 상품명으로 식비, 생활, 자기계발, 쇼핑 (FR-R38). 가게 기억에 넣지 않음', () => {
+  const { env, w, make, tx, tick } = setup('2026-12-20T21:20:00+09:00');
+  const c = (memo) => {
+    const t = make(10000, '2026-12-16T12:00:00+09:00', { merchant: '쿠팡', memo });
+    env.repo.updateTransaction({ ...tx(t.id), source: 'COUPANG' });
+    return t.id;
+  };
+  const exam = c('HMAT 실전모의고사 6회분 / 결제: 쿠페이 머니');
+  const water = c('가짜 생수 2L x 12 외 1건 / 결제: 카드');
+  const tissue = c('3겹 화장지 30롤 / 결제: 카드');
+  const desk = c('원목 책상 1200 / 결제: 카드');
+  const slipper = c('갭 라인 슬리퍼 / 결제: 카드');
+  const empty = c('');
+  env.post({ token: w, action: 'update', id: slipper, category_id: 'other', remember_merchant: true });
+  env.post({ token: w, action: 'update', id: slipper, category_id: '' });
+  assert.equal(env.repo.getSetting('merchant_cat'), null, '쿠팡은 기억하지 않음');
+  tick();
+  assert.deepEqual([exam, water, tissue, desk, slipper, empty].map((id) => tx(id).category_id),
+    ['self', 'food', 'living', 'shop', 'shop', 'shop']);
+});
+
+test('규칙 보고 글에 지난주 비교 문장이 없음 (사용자 결정 5번)', () => {
+  const { make, call } = setup();
+  make(4500, '2026-12-15T09:00:00+09:00', { merchant: '스타벅스' });
+  const p = call('report_rule', { preview: true });
+  assert.doesNotMatch(p.text, /지난주/);
+  assert.match(p.text, /이번 주에 4,500원을 썼습니다/);
 });
 
 test('report_rule: 보고 토큰과 쓰기 토큰만, 앞으로 올 주는 거절', () => {

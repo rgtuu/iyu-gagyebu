@@ -36,7 +36,7 @@ var REASON_MAX_ = 200;
 var MEMO_MAX_ = 200;
 
 // is_discretionary: true = 줄일 수 있는 지출. null = 아직 정하지 않음.
-// 주간 보고용 카테고리 8개 (사용자 결정 2026-12-15). 새 시트는 이것으로 시작한다.
+// 카테고리 8개 (사용자 결정 2026-12-15)에 자기계발을 더해 9개 (2026-12-17). 새 시트는 이것으로 시작한다.
 var CATEGORY_SEED_ = [
   { id: 'food', name: '식비', is_discretionary: true },
   { id: 'cafe', name: '카페', is_discretionary: true },
@@ -45,6 +45,7 @@ var CATEGORY_SEED_ = [
   { id: 'shop', name: '쇼핑', is_discretionary: true },
   { id: 'living', name: '생활', is_discretionary: false },
   { id: 'sub', name: '구독', is_discretionary: false },
+  { id: 'self', name: '자기계발', is_discretionary: false }, // FR-R43 (2026-12-17): 책, 문제집, 강의, 시험비
   { id: 'other', name: '기타', is_discretionary: null }
 ];
 

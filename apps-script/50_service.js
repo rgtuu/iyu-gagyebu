@@ -40,6 +40,9 @@ function actions_() {
     report_rule: { need: 'report', run: actionReportRule_ },
     report_settings_set: { need: 'write', run: actionReportSettingsSet_ },
     report_get: { need: 'any', run: actionReportGet_ },
+    // 홈과 분석 화면, 검색 (55_month.js, 2026-12-17)
+    month: { need: 'read', run: actionMonth_ },
+    search: { need: 'read', run: actionSearch_ },
     report_token: { need: 'write', run: actionReportToken_ },
     // 웹 푸시 (70_push.js)
     push_key: { need: 'read', run: actionPushKey_ },
@@ -372,6 +375,11 @@ function byOccurredDesc_(a, b) {
  */
 function actionList_(req, ctx) {
   var all = ctx.repo.allTransactions().filter(function (t) { return !t.deleted; }).sort(byOccurredDesc_);
+  return listCore_(all, ctx);
+}
+
+/** list 응답. all은 지우지 않은 기록 전체(최신순). month도 같은 것을 함께 보낸다. */
+function listCore_(all, ctx) {
   var res = {
     ok: true,
     recent: all.slice(0, LIST_RECENT_),
@@ -380,7 +388,8 @@ function actionList_(req, ctx) {
     summary: spendSummary_(all, ctx.now(), claudeSettledIds_(safeReports_(ctx.repo))),
     hints: inputHints_(all),
     // 새 앱이 이 서버가 주간 보고, 정산, 내 계좌 이동을 아는지 알아보는 표시. 예전 서버는 이 키가 없다.
-    features: ['report', 'settle', 'transfer', 'report_settings'].concat(ctx.vapid ? ['push'] : []),
+    // month, search: 홈 달력과 분석 화면, 검색 (2026-12-17).
+    features: ['report', 'settle', 'transfer', 'report_settings', 'month', 'search'].concat(ctx.vapid ? ['push'] : []),
     report_settings: readReportSettings_(ctx.repo) // 담뱃값, 내 이름 (FR-R30)
   };
   // 빠른 버튼 목록을 같이 보낸다 (앱을 열 때 요청을 더 하지 않으려고). 못 읽으면 키를 빼서 앱이 가진 사본을 쓰게 한다.
