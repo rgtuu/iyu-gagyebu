@@ -52,11 +52,23 @@ export function renderSearch() {
   const { h, topbar, backBtn, state } = ui;
   const s = state.search || (state.search = { q: '', res: null, note: '' });
   const input = h('input', {
-    class: 'field search-in', type: 'search', maxLength: SEARCH_MAX, value: s.q, enterkeyhint: 'search',
+    class: 'search-in', type: 'search', maxLength: SEARCH_MAX, value: s.q, enterkeyhint: 'search',
     placeholder: '가게, 이유, 쿠팡 상품', 'aria-label': '검색어', autocomplete: 'off',
   });
   let timer = null;
-  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => run(input.value), 250); });
+  // 토스 검색 화면처럼 회색 둥근 칸, 왼쪽 돋보기, 오른쪽 지우기 (2026-12-17 사용자가 보낸 사진).
+  const clear = h('button', { class: 'search-x', type: 'button', 'aria-label': '지우기', hidden: !s.q, onclick: () => {
+    input.value = '';
+    clear.hidden = true;
+    clearTimeout(timer);
+    run('');
+    input.focus();
+  } }, '×');
+  input.addEventListener('input', () => {
+    clear.hidden = !input.value;
+    clearTimeout(timer);
+    timer = setTimeout(() => run(input.value), 250);
+  });
   input.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
     e.preventDefault();
@@ -65,7 +77,8 @@ export function renderSearch() {
     input.blur();
   });
   outEl = h('div', { class: 'search-out' });
-  const page = h('main', { class: 'page' }, topbar('검색', backBtn()), h('div', { class: 'search-bar' }, input), outEl);
+  const page = h('main', { class: 'page' }, topbar('검색', backBtn()), h('label', { class: 'search-bar' },
+    h('img', { class: 'search-ic', src: 'img/emoji/toss/u1F50D.svg', alt: '', 'aria-hidden': 'true', draggable: false }), input, clear), outEl);
   draw();
   // 기록을 고치고 돌아오면 같은 검색을 다시 해 고친 이유를 반영한다 (보이던 결과는 그대로 둔 채).
   if (s.q.trim()) run(s.q, true);
@@ -124,7 +137,10 @@ function draw() {
       ul = h('ul', { class: 'txlist' });
       box.append(h('h2', { class: 'day-h', text: dateHead(day, now) }), ul);
     }
-    ul.append(txRow(t, now, t.status === 'PARSE_FAILED', `#/r/${t.id}?back=/search`));
+    const row = txRow(t, now, t.status === 'PARSE_FAILED', `#/r/${t.id}?back=/search`);
+    // 충전은 쓴 돈이 아니라 옮긴 돈이라 금액을 흐리게 (합계에서도 빠짐). 내 계좌 이동은 원래 흐림.
+    if (t.kind === 'TOPUP') row.querySelectorAll('.amt').forEach((a) => a.classList.add('moved-out'));
+    ul.append(row);
   }
   if (!r.results.length) box.append(h('p', { class: 'muted center pad', text: '찾은 기록이 없어요' }));
   if (r.count > r.results.length) box.append(h('p', { class: 'muted center pad', text: `최근 ${r.results.length}건까지만 보여요` }));

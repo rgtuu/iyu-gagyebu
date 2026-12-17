@@ -511,9 +511,22 @@ button.sum:active { opacity: .6; }
 .ago { margin: -6px 0 8px; text-align: center; font-size: 12px; color: var(--muted, #8b95a1); }
 
 /* 홈 검색 (FR-L17) */
-.search-bar { margin-top: 4px; }
-.field.search-in { border-radius: 26px; padding: 0 20px; min-height: 50px; }
-.field.search-in::-webkit-search-decoration { -webkit-appearance: none; }
+.search-bar {
+  display: flex; align-items: center; gap: 8px; margin-top: 4px; padding: 0 8px 0 16px;
+  min-height: 48px; border-radius: 24px; background: var(--card);
+}
+.search-ic { width: 20px; height: 20px; flex: none; opacity: .8; }
+.search-in {
+  flex: 1; min-width: 0; border: 0; background: none; padding: 12px 0; font-size: 17px;
+  -webkit-appearance: none; appearance: none;
+}
+.search-in:focus { outline: none; }
+.search-in::-webkit-search-decoration, .search-in::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+.search-x {
+  flex: none; width: 22px; height: 22px; margin-right: 6px; border: 0; border-radius: 11px; padding: 0;
+  background: var(--faint); color: var(--card); font-size: 16px; line-height: 1; display: grid; place-items: center;
+}
+.search-x[hidden] { display: none; }
 .search-sum { margin: 18px 6px 0; font-size: 17px; font-weight: 600; color: var(--ink-2); }
 .search-sum b { color: var(--ink); }
 .search-tot { color: var(--ink); }
