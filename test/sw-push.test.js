@@ -33,15 +33,22 @@ function makeSw(noteResponse, opts = {}) {
   };
   const ctx = {
     self, caches: { open: async () => cache, keys: async () => [], delete: async () => true },
-    fetch: async () => {
+    fetch: async (url, init) => {
       calls.n += 1;
       await fetchGate;
+      if (opts.delays) {
+        // opts.scale이면 1초를 1ms로 줄여 흉내 낸다. 끊으면(abort) AbortError.
+        await new Promise((res, rej) => {
+          const t = setTimeout(res, opts.delays[calls.n - 1] || 0);
+          init.signal.addEventListener('abort', () => { clearTimeout(t); const e = new Error('aborted'); e.name = 'AbortError'; rej(e); });
+        });
+      }
       const r = Array.isArray(noteResponse) ? noteResponse[Math.min(calls.n, noteResponse.length) - 1] : noteResponse;
       if (r instanceof Error) throw r;
       return { json: async () => r };
     },
     Response: class { constructor(b) { this.b = b; } async text() { return this.b; } },
-    URL, AbortController, setTimeout: opts.fast ? (f, ms) => setTimeout(f, Math.min(ms, 20)) : setTimeout, clearTimeout, console, Date, Math, JSON, Promise,
+    URL, AbortController, setTimeout: opts.fast ? (f, ms) => setTimeout(f, Math.min(ms, 20)) : opts.scale ? (f, ms) => setTimeout(f, ms / opts.scale) : setTimeout, clearTimeout, console, Date, Math, JSON, Promise,
   };
   vm.runInNewContext(src, ctx);
   const fire = async (type, ev) => { let p; listeners[type]({ ...ev, waitUntil(x) { p = x; } }); await p; };
@@ -121,4 +128,22 @@ test('서버가 한 번 실패하면 한 번 더 불러 문구를 바꾼다 (두
   await sw2.fire('push', {});
   assert.equal(sw2.calls.n, 2, '세 번은 부르지 않는다');
   assert.equal(sw2.shown.length, 1);
+});
+
+test('첫 응답이 10초를 넘겨도 15초 안이면 끊지 않고 받은 문구로 띄운다 (12-18 아침 묶음 알림)', async () => {
+  const night = { ok: true, note: { text: '밤사이 작성이 필요한 지출이 1건 있습니다.', url: '#/r/AB?chain=1' } };
+  // 1초를 1ms로: 첫 응답이 12초 걸림
+  const sw = makeSw(night, { scale: 1000, delays: [12] });
+  await sw.fire('push', {});
+  assert.equal(sw.calls.n, 1, '중간에 끊고 다시 부르지 않는다');
+  assert.equal(sw.shown.length, 1);
+  assert.equal(sw.shown[0].text, '밤사이 작성이 필요한 지출이 1건 있습니다.');
+});
+
+test('15초 안에 답이 없으면 끊고 다시 부르지 않고 기본 문구로 한 번', async () => {
+  const sw = makeSw({ ok: true, note: { text: '밤사이 작성이 필요한 지출이 1건 있습니다.', url: '#/' } }, { scale: 1000, delays: [30, 30] });
+  await sw.fire('push', {});
+  assert.equal(sw.calls.n, 1);
+  assert.equal(sw.shown.length, 1);
+  assert.equal(sw.shown[0].text, '작성이 필요한 지출이 있습니다.');
 });

@@ -3,7 +3,7 @@
 // 푸시: 서버는 내용 없는 푸시를 보낸다. 깨어나면 기본 문구로 바로 띄우고, push_note로 문구와 열 주소를 받아 채운다.
 // 파일을 고치면 VERSION을 올린다.
 
-const VERSION = 'v51';
+const VERSION = 'v52';
 const CACHE = 'iyu-gagyebu-' + VERSION;
 const FILES = [
   './', './index.html', './app.css', './manifest.webmanifest',
@@ -62,23 +62,27 @@ async function readConfig() {
   return r ? r.json() : null;
 }
 
-// 서버가 오래 쉬었다 깨면 첫 응답이 늦다. 10초씩 두 번까지 부른다 (전체는 NOTE_WAIT_MS까지).
-async function fetchNote() {
+// 서버가 오래 쉬었다 깨면 첫 응답이 10초를 넘기도 한다. 서버는 늦게라도 답을 끝내며 그 알림을 「받아 감」으로 표시하므로
+// 첫 번째를 중간에 끊고 다시 부르면 손해다 (12-18 아침 묶음 알림이 그래서 기본 문구로 뜸).
+// 첫 번째는 마감(NOTE_WAIT_MS)까지 기다리고, 바로 실패했을 때(인터넷 끊김 등)만 남은 시간 안에서 한 번 더 부른다.
+async function fetchNote(deadline) {
   const cfg = await readConfig();
   if (!cfg || !cfg.url || !cfg.token) return null;
   for (let n = 0; ; n += 1) {
+    const left = deadline - Date.now();
+    if (left < 1000) return null;
     try {
-      return await fetchNoteOnce(cfg);
+      return await fetchNoteOnce(cfg, left);
     } catch (e) {
-      if (n >= 1) throw e;
+      if (n >= 1 || (e && e.name === 'AbortError')) throw e;
       await new Promise((r) => setTimeout(r, 500));
     }
   }
 }
 
-async function fetchNoteOnce(cfg) {
+async function fetchNoteOnce(cfg, waitMs) {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 10000);
+  const timer = setTimeout(() => ctrl.abort(), waitMs);
   try {
     const res = await fetch(cfg.url, {
       method: 'POST',
@@ -134,7 +138,7 @@ async function onPush() {
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   let timer;
   const note = await Promise.race([
-    fetchNote().catch(() => null),
+    fetchNote(Date.now() + NOTE_WAIT_MS - 300).catch(() => null),
     new Promise((r) => { timer = setTimeout(() => r(null), NOTE_WAIT_MS); }),
   ]);
   clearTimeout(timer);
