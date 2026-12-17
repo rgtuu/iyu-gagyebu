@@ -595,7 +595,7 @@ function txRow(t, now, failed, to) {
   // 담배를 나눈 결제는 「담배 4,800 / 식비 3,700」처럼 나눈 금액으로 (FR-R25, 2026-12-17).
   const cat = t.kind === 'DEPOSIT' || t.kind === 'TRANSFER' ? ''
     : Array.isArray(t.split) && t.split.length > 1 ? t.split.map((p) => catName(p.cat) + ' ' + won(p.amount).slice(1)).join(' / ')
-      : catName(t.category_id);
+      : catName(t.category_id && t.cat && t.cat !== 'none' ? t.cat : t.category_id); // 저장 칸이 있으면 서버가 정한 화면 카테고리 (편의점 커피는 카페)
   const sub = [t.merchant || src, cat, t.reason || memoAsReason ? '' : memo].filter(Boolean).join(' / ');
   // 들어온 돈은 +. 색은 app.css (사용자 결정 2026-12-16).
   const incoming = isIncoming(t);

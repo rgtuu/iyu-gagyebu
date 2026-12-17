@@ -47,6 +47,8 @@ function median_(nums) {
 /** 소비 기록의 화면용 카테고리: 기록, 옛 id, 가게 기억, 그다음 서버 규칙. 모르면 'none'. */
 function displayCategory_(t, env) {
   var c = resolveCategory_(t, env.activeIds, env.merchantCats);
+  // 편의점 가게는 저장된 칸보다 이유 낱말이 먼저 (편의점에서 산 커피는 카페, 2026-12-17)
+  if ((t.kind === 'PAYMENT' || t.kind === 'REFUND') && env.activeIds.cvs && isCvsMerchant_(t.merchant)) return cvsCategory_(t, c, env, false);
   if (c !== NONE_CAT_) return c;
   return ruleCategory_(t, env) || NONE_CAT_;
 }

@@ -92,12 +92,20 @@ function isCvsMerchant_(merchant) {
  * 다른 가게: 처음 맞는 낱말, 없으면 기록 카테고리, 그것도 담배나 미분류면 편의점 (「나머지는 식비나 그렇게」).
  */
 function restCategory_(t, cat, env) {
-  var hay = String(t.reason || '').replace(/(전자)?담배\s*(\d{1,2}|한|두|세|네|다섯)?\s*갑?/g, ' ').toUpperCase().replace(/\s+/g, '');
-  var cvsShop = isCvsMerchant_(t.merchant);
+  if (isCvsMerchant_(t.merchant)) return cvsCategory_(t, cat === 'tobacco' ? NONE_CAT_ : cat, env, true);
+  var found = reasonCategories_(t.reason, env, true, false);
+  return found.length ? found[0] : cat === 'tobacco' || cat === NONE_CAT_ ? 'cvs' : cat;
+}
+
+/** 이유 낱말이 가리키는 카테고리들 (규칙 순서). skipTobacco면 담배 말을 빼고, cvsShop이면 먹을거리를 편의점으로. */
+function reasonCategories_(reason, env, skipTobacco, cvsShop) {
+  var hay = String(reason || '');
+  if (skipTobacco) hay = hay.replace(/(전자)?담배\s*(\d{1,2}|한|두|세|네|다섯)?\s*갑?/g, ' ');
+  hay = hay.toUpperCase().replace(/\s+/g, '');
   var found = [];
   for (var i = 0; i < RULE_WORDS_.length; i++) {
     var r = RULE_WORDS_[i];
-    if (r.cat === 'tobacco' || !env.activeIds[r.cat]) continue;
+    if ((skipTobacco && r.cat === 'tobacco') || !env.activeIds[r.cat]) continue;
     for (var j = 0; j < r.words.length; j++) {
       if (hay.indexOf(r.words[j].toUpperCase()) < 0) continue;
       var c = cvsShop && r.cat === 'food' ? 'cvs' : r.cat;
@@ -105,9 +113,20 @@ function restCategory_(t, cat, env) {
       break;
     }
   }
-  if (!cvsShop) return found.length ? found[0] : cat === 'tobacco' || cat === NONE_CAT_ ? 'cvs' : cat;
+  return found;
+}
+
+/**
+ * 편의점 가게 결제의 화면 카테고리 (FR-R21, FR-R25, 사용자 결정 2026-12-17). 이유 낱말로 정한다:
+ * 커피는 카페, 먹을거리는 편의점, 다른 카테고리 낱말은 그 카테고리, 담배가 있으면 담배(나누기는 categoryParts_).
+ * 담배 아닌 것이 섞이면 금액을 몰라 편의점. 낱말이 없으면 cat(저장된 카테고리), 식비나 미분류면 편의점.
+ * 저장된 칸이 편의점이어도 이유가 커피면 카페로 센다. 기록은 고치지 않는다.
+ */
+function cvsCategory_(t, cat, env, skipTobacco) {
+  var found = reasonCategories_(t.reason, env, skipTobacco, true);
+  if (found.indexOf('tobacco') >= 0) return 'tobacco';
   if (found.length) return found.length === 1 ? found[0] : 'cvs';
-  return cat === 'tobacco' || cat === NONE_CAT_ || cat === 'food' ? 'cvs' : cat;
+  return cat === NONE_CAT_ || cat === 'food' || !cat ? 'cvs' : cat;
 }
 
 /** 기록 한 건을 규칙으로 묶는다. 못 묶으면 ''. */

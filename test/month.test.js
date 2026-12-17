@@ -109,3 +109,27 @@ test('search: 가게, 이유, 쿠팡 상품명을 띄어쓰기와 대소문자 �
   assert.equal(env.post({ token: r, action: 'search', q: 'x'.repeat(31) }).error, 'bad_q');
   assert.equal(env.post({ token: r, action: 'search', q: 3 }).error, 'bad_q');
 });
+
+test('편의점 결제는 담배가 없어도 이유 낱말로: 저장 칸이 편의점이어도 커피는 카페 (FR-R21, 2026-12-17)', () => {
+  const env = makeEnv('2026-12-17T12:00:00+09:00');
+  const W = env.tokens.write;
+  const mk = (amount, extra) => env.post({ token: W, action: 'create', amount, occurred_at: '2026-12-16T10:00:00+09:00', ...extra }).transaction;
+  const coffee = mk(1300, { merchant: '씨유(CU)동천유', reason: '커피', category_id: 'cvs' });
+  const ramen = mk(1500, { merchant: 'GS25', reason: '라면', category_id: 'food' });
+  const mixed = mk(3000, { merchant: '세븐일레븐', reason: '커피, 삼각김밥' });
+  const book = mk(9000, { merchant: 'CU', reason: '토익 문제집' });
+  const plain = mk(2000, { merchant: '이마트24', category_id: 'shop' });
+  const cheapTobacco = mk(4000, { merchant: 'CU', reason: '담배' });
+  const outside = mk(4500, { merchant: '스타벅스', reason: '커피', category_id: 'cvs' });
+  const m = env.post({ token: W, action: 'month' });
+  const cat = (t) => m.transactions.find((x) => x.id === t.id).cat;
+  assert.equal(cat(coffee), 'cafe');
+  assert.equal(cat(ramen), 'cvs');
+  assert.equal(cat(mixed), 'cvs');
+  assert.equal(cat(book), 'self');
+  assert.equal(cat(plain), 'shop'); // 낱말이 없으면 저장된 칸
+  assert.equal(cat(cheapTobacco), 'tobacco');
+  assert.equal(cat(outside), 'cvs'); // 편의점이 아닌 가게는 저장된 칸 그대로
+  assert.equal(m.by_category.find((c) => c.id === 'cafe').amount, 1300);
+  assert.equal(m.transactions.find((x) => x.id === coffee.id).category_id, 'cvs'); // 기록은 그대로
+});
