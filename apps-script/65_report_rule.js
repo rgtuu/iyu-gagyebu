@@ -69,24 +69,48 @@ function coupangCategory_(t, env) {
 /** 'CU' 처럼 짧은 영문은 낱말 일부로 맞추면 틀리기 쉬워 가게 이름 맨 앞에서만 본다. */
 var RULE_PREFIX_ = [{ cat: 'cvs', re: /^CU(\s|$|[^A-Za-z])/i }];
 
-/** 기록 한 건을 규칙으로 묶는다. 못 묶으면 ''. */
+/** 가게가 편의점인지: 편의점 낱말이 들었거나 CU로 시작. */
+function isCvsMerchant_(merchant) {
+  var m = String(merchant || '').trim();
+  for (var p = 0; p < RULE_PREFIX_.length; p++) {
+    if (RULE_PREFIX_[p].cat === 'cvs' && RULE_PREFIX_[p].re.test(m)) return true;
+  }
+  var u = m.toUpperCase().replace(/\s+/g, '');
+  for (var i = 0; i < RULE_WORDS_.length; i++) {
+    if (RULE_WORDS_[i].cat !== 'cvs') continue;
+    for (var j = 0; j < RULE_WORDS_[i].words.length; j++) {
+      if (u.indexOf(RULE_WORDS_[i].words[j].toUpperCase()) >= 0) return true;
+    }
+  }
+  return false;
+}
+
 /**
- * 담배를 뗀 나머지의 카테고리 (FR-R25, 사용자 결정 2026-12-17 「나머지는 식비나 그렇게」).
- * 이유에서 담배 말을 뺀 낱말로 규칙 낱말에서 처음 맞는 것. 가게 이름은 보지 않는다 (편의점 이름이 먼저 맞으므로).
- * 없으면 그 기록의 카테고리, 그것도 담배나 미분류면 편의점.
+ * 담배를 뗀 나머지의 카테고리 (FR-R25). 이유에서 담배 말을 빼고 남은 낱말로 정한다. 가게 이름은 낱말로 보지 않는다.
+ * 편의점 가게: 먹을거리는 편의점, 커피는 카페, 다른 카테고리 낱말은 그 카테고리. 서로 다른 것이 섞이면 금액을 몰라 편의점.
+ *   낱말이 없으면 기록 카테고리(식비, 담배, 미분류면 편의점) (사용자 결정 2026-12-17 「편의점에서 산 식비는 편의점에」).
+ * 다른 가게: 처음 맞는 낱말, 없으면 기록 카테고리, 그것도 담배나 미분류면 편의점 (「나머지는 식비나 그렇게」).
  */
 function restCategory_(t, cat, env) {
   var hay = String(t.reason || '').replace(/(전자)?담배\s*(\d{1,2}|한|두|세|네|다섯)?\s*갑?/g, ' ').toUpperCase().replace(/\s+/g, '');
+  var cvsShop = isCvsMerchant_(t.merchant);
+  var found = [];
   for (var i = 0; i < RULE_WORDS_.length; i++) {
     var r = RULE_WORDS_[i];
     if (r.cat === 'tobacco' || !env.activeIds[r.cat]) continue;
     for (var j = 0; j < r.words.length; j++) {
-      if (hay.indexOf(r.words[j].toUpperCase()) >= 0) return r.cat;
+      if (hay.indexOf(r.words[j].toUpperCase()) < 0) continue;
+      var c = cvsShop && r.cat === 'food' ? 'cvs' : r.cat;
+      if (found.indexOf(c) < 0) found.push(c);
+      break;
     }
   }
-  return cat === 'tobacco' || cat === NONE_CAT_ ? 'cvs' : cat;
+  if (!cvsShop) return found.length ? found[0] : cat === 'tobacco' || cat === NONE_CAT_ ? 'cvs' : cat;
+  if (found.length) return found.length === 1 ? found[0] : 'cvs';
+  return cat === 'tobacco' || cat === NONE_CAT_ || cat === 'food' ? 'cvs' : cat;
 }
 
+/** 기록 한 건을 규칙으로 묶는다. 못 묶으면 ''. */
 function ruleCategory_(t, env) {
   var merchant = String(t.merchant || '').trim();
   if (t.source === 'COUPANG') return coupangCategory_(t, env); // 가게 기억보다 상품명 (FR-R38)
