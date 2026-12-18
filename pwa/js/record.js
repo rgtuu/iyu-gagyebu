@@ -183,9 +183,11 @@ export function recordForm(tx, route) {
     if (quickFits) form.append(quickRow(reasonInput));
   }
 
-  // 입금: 「정산」 켜고 끄기 (12-15 결정). 입금 목록에는 정산 표시가 없다.
+  // 입금: 「정산」을 누르면 짝 결제를 골라 함께 정산 (FR-R46, 2026-12-18 「추천으로가자」). 서버가 settle_link를 알 때만.
+  if (!isNew && t.kind === 'DEPOSIT' && has('settle_link')) form.append(settleBox(t, reasonInput, route));
+  // 입금(예전 서버): 「정산」 켜고 끄기 (12-15 결정). 입금 목록에는 정산 표시가 없다.
   // 결제: 같은 버튼 (FR-R45, 2026-12-18). 정산된 결제는 합계에서 빠지고 목록에 「정산됨」. 서버가 settle_pay를 알 때만.
-  if (!isNew && ((t.kind === 'DEPOSIT' && has('settle')) || (t.kind === 'PAYMENT' && has('settle_pay')))) {
+  else if (!isNew && ((t.kind === 'DEPOSIT' && has('settle')) || (t.kind === 'PAYMENT' && has('settle_pay')))) {
     const on = isSettled(t);
     form.append(h('button', {
       type: 'button', class: 'btn settle' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false',
@@ -293,6 +295,70 @@ function saved(route, id) {
       if (next) toast(`이유 비어 있음 ${v.pending.length}건`, { label: '다음 미입력 건', run: () => go(`#/r/${next}?chain=1`) });
     }
   }, 500);
+}
+
+/** 「삼성카드 141,200원」 */
+function payLabel(p) {
+  return (p.merchant || SOURCE_LABEL[p.source] || '결제') + ' ' + won(p.amount).slice(1) + '원';
+}
+
+/**
+ * 입금의 정산 칸 (FR-R46). 정산 전: 「정산」을 누르면 짝 후보를 받아 「삼성카드 141,200원과 정산합니다」.
+ * 정산 뒤: 「삼성카드 141,200원과 정산됨」과 짝 바꾸기, 정산 풀기. 이음이 없는 예전 정산은 「짝 결제 잇기」.
+ */
+function settleBox(t, reasonInput, route) {
+  const box = h('div', { class: 'settle-box' });
+  const save = async (body, msg) => {
+    if (reasonInput) body.reason = reasonInput.value.trim();
+    await enqueue('update', { id: t.id, ...body });
+    toast(msg);
+    leave(route, t.id);
+  };
+  const settleWith = (id) => save({ category_id: SETTLE, settle_with: id }, id === 'none' ? '짝 없이 정산했어요' : '함께 정산했어요');
+  const line = (text) => h('p', { class: 'settle-line', text });
+  const btn = (cls, text, onclick) => h('button', { type: 'button', class: 'btn ' + cls, onclick }, text);
+  const fetchPick = async () => {
+    box.replaceChildren(line('짝이 될 결제를 찾는 중…'));
+    try { return await call('settle_pick', { id: t.id }); } catch (e) { return null; }
+  };
+  // 후보에서 고르기. first가 있으면 한 줄로 먼저 보이고 「다른 결제」로 나머지를 편다.
+  const choose = (pick) => {
+    const cands = pick.candidates || [];
+    const list = (items) => h('div', { class: 'settle-list' }, ...items.map((c) =>
+      btn('settle-pick', payLabel(c) + ' / ' + timeLabel(c.occurred_at, Date.now()), () => settleWith(c.id))));
+    const kids = [];
+    if (cands.length) {
+      kids.push(line(payLabel(cands[0]) + '과 정산합니다'));
+      kids.push(btn('settle on', '이 결제와 정산', () => settleWith(cands[0].id)));
+      if (cands.length > 1) {
+        const more = btn('ghost', '다른 결제', () => more.replaceWith(list(cands.slice(1))));
+        kids.push(more);
+      }
+    } else {
+      kids.push(line('7일 안에 짝이 될 결제가 없어요'));
+    }
+    kids.push(btn('ghost', '짝 없이 정산', () => settleWith('none')));
+    box.replaceChildren(...kids);
+  };
+  if (!isSettled(t)) {
+    box.append(btn('settle', '정산', async () => {
+      const pick = await fetchPick();
+      if (!pick) return settleWith('auto'); // 인터넷이 없으면 서버가 첫 후보와 잇는다
+      choose(pick);
+    }));
+    return box;
+  }
+  // 정산된 입금: 지금 짝을 보인다.
+  const shown = async () => {
+    const pick = await fetchPick();
+    const unsettle = btn('ghost', '정산 풀기', () => save({ category_id: '' }, '정산을 풀었어요'));
+    if (!pick) { box.replaceChildren(line('정산됨'), unsettle); return; }
+    const head = pick.link === 'none' ? '짝 없이 정산됨' : pick.link ? payLabel(pick.link) + '과 정산됨' : '정산됨 (짝 결제 없음)';
+    const change = btn(pick.link ? 'ghost' : 'settle on', pick.link ? '짝 바꾸기' : '짝 결제 잇기', () => choose(pick));
+    box.replaceChildren(line(head), change, unsettle);
+  };
+  shown();
+  return box;
 }
 
 function leave(route, id) {

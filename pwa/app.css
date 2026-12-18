@@ -347,7 +347,12 @@ html.sheet-open, html.sheet-open body { overflow: hidden; }
 .amt.dep { color: var(--accent); }
 .amt.moved { color: var(--moved); }
 .amt.moved-out { color: var(--faint); }
-.btn.settle { background: var(--chip); color: var(--ink-2); min-height: 52px; border-radius: 16px; font-weight: 600; }
+.btn.settle { background: var(--chip); color: var(--ink-2); min-height: 52px; border-radius: 16px; font-weight: 600; box-shadow: inset 0 0 0 1px var(--line); }
+/* 입금 정산의 짝 결제 (FR-R46) */
+.settle-box { display: flex; flex-direction: column; gap: 8px; }
+.settle-line { margin: 4px 0 0; text-align: center; font-weight: 600; color: var(--ink-2); }
+.settle-list { display: flex; flex-direction: column; gap: 6px; }
+.btn.settle-pick { background: var(--chip); color: var(--ink-2); min-height: 44px; border-radius: 12px; font-size: 15px; box-shadow: inset 0 0 0 1px var(--line); }
 .btn.settle.on { background: var(--accent-soft); color: var(--accent-ink); }
 
 /* ---------- 홈 위 보고 버튼, 합계 칸 누르기 ---------- */

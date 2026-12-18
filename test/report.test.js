@@ -164,7 +164,7 @@ test('정산: 사용자가 누르면 입금과 결제 카테고리 칸에 「정
   // list는 입금 줄의 정산을 이유 힌트에 넣지 않는다
   const l = env.post({ token: w, action: 'list' });
   assert.equal(l.hints.reasons.includes('고기 나눈 거'), false);
-  assert.deepEqual(l.features, ['report', 'settle', 'settle_pay', 'transfer', 'report_settings', 'month', 'search']);
+  assert.deepEqual(l.features, ['report', 'settle', 'settle_pay', 'settle_link', 'transfer', 'report_settings', 'month', 'search']);
 });
 
 test('홈 합계: 정산된 지출은 세지 않고 정산 입금은 빼지 않음 (FR-R45). 입금과 이동은 소비가 아님', () => {
@@ -388,4 +388,71 @@ test('정산 차액: 입금이 결제보다 크면 0, 정산된 결제가 여럿
   settle(make(2000, '2026-12-17T12:00:00+09:00', { merchant: '커피' }));
   settle(make(48000, '2026-12-17T13:00:00+09:00', { kind: 'DEPOSIT' }));
   assert.equal(env.post({ token: w, action: 'list' }).summary.week, 2000 + 0, '법카 차액 2,000원, 커피는 붙은 입금이 없어 빠짐');
+});
+
+test('입금 정산과 짝 결제 (FR-R46): 후보, 이음, 결제도 정산, 짝 없이, auto, 바꾸기와 풀기', () => {
+  const { env, w, make, call } = setup();
+  const rd = env.tokens.read;
+  const pick = (id) => env.post({ token: rd, action: 'settle_pick', id });
+  const tx = (id) => env.repo.findTransactionById(id);
+  const coffee = make(2000, '2026-12-18T07:41:00+09:00', { merchant: '메가MGC', reason: '커피' });
+  const card = make(141200, '2026-12-18T11:37:00+09:00', { merchant: '삼성카드' });
+  const old = make(150000, '2026-12-05T10:00:00+09:00', { merchant: '7일 밖' });
+  const dep = make(133800, '2026-12-18T11:32:00+09:00', { kind: 'DEPOSIT' });
+  // 후보: 들어가는 결제가 먼저, 7일 밖은 없음
+  const p = pick(dep.id);
+  assert.equal(p.ok, true);
+  assert.equal(p.link, null);
+  assert.deepEqual(p.candidates.map((c) => c.id), [card.id, coffee.id]);
+  assert.equal(p.candidates.some((c) => c.id === old.id), false);
+  assert.equal(pick(card.id).error, 'bad_kind');
+  assert.equal(call('settle_pick', { id: dep.id }).error, 'forbidden', '보고 토큰은 못 씀');
+  // 입금 정산 + 짝 결제 한 번에
+  assert.equal(card.status, 'PENDING_REASON');
+  const u = env.post({ token: w, action: 'update', id: dep.id, category_id: '정산', settle_with: card.id });
+  assert.equal(u.ok, true);
+  assert.deepEqual(u.settled_with, [{ id: card.id, category_id: '정산' }]);
+  assert.equal(tx(dep.id).related_id, 'settle:' + card.id);
+  assert.deepEqual([tx(card.id).category_id, tx(card.id).status], ['정산', 'DONE']);
+  assert.equal(env.post({ token: w, action: 'list' }).summary.week, 2000 + 7400, '차액만 남음');
+  assert.equal(pick(dep.id).link.id, card.id);
+  // 이유만 고쳐도 이음은 그대로
+  env.post({ token: w, action: 'update', id: dep.id, reason: '법카' });
+  assert.equal(tx(dep.id).related_id, 'settle:' + card.id);
+  // 잘못된 짝
+  assert.equal(env.post({ token: w, action: 'update', id: dep.id, settle_with: dep.id }).error, 'bad_settle_with');
+  assert.equal(env.post({ token: w, action: 'update', id: dep.id, settle_with: 'NOPE' }).error, 'bad_settle_with');
+  assert.equal(env.post({ token: w, action: 'update', id: dep.id, category_id: '', settle_with: card.id }).error, 'bad_settle_with', '정산이 아니면 못 이음');
+  assert.equal(tx(card.id).category_id, '정산', '실패하면 아무것도 바꾸지 않음');
+  // 짝 바꾸기: 전 결제는 다른 입금이 없으면 풀림
+  env.post({ token: w, action: 'update', id: dep.id, settle_with: coffee.id });
+  assert.deepEqual([tx(card.id).category_id, tx(card.id).status], ['', 'PENDING_REASON']);
+  assert.equal(tx(coffee.id).category_id, '정산');
+  // 짝 없이
+  env.post({ token: w, action: 'update', id: dep.id, settle_with: 'none' });
+  assert.equal(tx(dep.id).related_id, 'settle:none');
+  assert.equal(tx(coffee.id).category_id, '');
+  assert.equal(pick(dep.id).link, 'none');
+  // auto: 서버가 첫 후보와 이음
+  env.post({ token: w, action: 'update', id: dep.id, category_id: '정산', settle_with: 'auto' });
+  assert.equal(tx(dep.id).related_id, 'settle:' + card.id);
+  // 더치페이: 다른 입금이 이어져 있으면 하나를 풀어도 결제는 정산 유지
+  const dep2 = make(3000, '2026-12-18T12:00:00+09:00', { kind: 'DEPOSIT' });
+  env.post({ token: w, action: 'update', id: dep2.id, category_id: '정산', settle_with: card.id });
+  env.post({ token: w, action: 'update', id: dep.id, category_id: '' });
+  assert.equal(tx(dep.id).related_id, '');
+  assert.equal(tx(card.id).category_id, '정산', 'dep2가 남아 있음');
+  assert.equal(env.post({ token: w, action: 'list' }).summary.week, 2000 + 138200);
+  // 이동으로 바꾸면 이음을 지우고 kind:DEPOSIT, 결제는 풀림
+  const moved = env.post({ token: w, action: 'update', id: dep2.id, kind: 'TRANSFER' }).transaction;
+  assert.deepEqual([moved.category_id, moved.related_id], ['', 'kind:DEPOSIT']);
+  assert.equal(tx(card.id).category_id, '');
+  // 이은 입금은 더 가까운 다른 정산 결제에 붙지 않음
+  const lunch = make(20000, '2026-12-19T12:00:00+09:00', { merchant: '점심' });
+  const taxi = make(20000, '2026-12-19T12:05:00+09:00', { merchant: '택시' });
+  const dep3 = make(15000, '2026-12-19T12:06:00+09:00', { kind: 'DEPOSIT' });
+  env.post({ token: w, action: 'update', id: taxi.id, category_id: '정산' });
+  env.post({ token: w, action: 'update', id: dep3.id, category_id: '정산', settle_with: lunch.id });
+  const m = env.post({ token: rd, action: 'month' });
+  assert.equal(m.days[18].out, 5000, '점심 차액 5,000원, 택시는 이은 입금이 없어 전부 빠짐');
 });

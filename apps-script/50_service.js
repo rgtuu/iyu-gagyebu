@@ -43,6 +43,7 @@ function actions_() {
     // 홈과 분석 화면, 검색 (55_month.js, 2026-12-17)
     month: { need: 'read', run: actionMonth_ },
     search: { need: 'read', run: actionSearch_ },
+    settle_pick: { need: 'read', run: actionSettlePick_ }, // 입금 정산의 짝 후보 (52_settle.js, FR-R46)
     report_token: { need: 'write', run: actionReportToken_ },
     // 웹 푸시 (70_push.js)
     push_key: { need: 'read', run: actionPushKey_ },
@@ -332,12 +333,16 @@ function actionUpdate_(req, ctx) {
   if (err) return fail_(err);
 
   var oldKind = tx.kind;
+  var oldLink = isUserSettled_(tx) ? settleLinkOf_(tx) : ''; // 입금 정산의 짝 결제 (FR-R46)
   if (req.kind !== undefined) tx.kind = req.kind;
   var nextCat = req.category_id !== undefined ? req.category_id : tx.category_id;
   if (nextCat === SETTLE_ && !settleKind_(tx.kind)) {
     if (req.category_id === SETTLE_) return fail_('bad_category');
     tx.category_id = ''; // 입금이나 결제가 아니게 되면 정산 표시를 지운다
   }
+  // 정산이 풀리거나 입금이 아니게 되면 짝 이음을 먼저 지운다 (kind: 표시가 들어갈 자리).
+  var settleAfter = tx.kind === 'DEPOSIT' && (req.category_id !== undefined ? req.category_id : tx.category_id) === SETTLE_;
+  if (!settleAfter && /^settle:/.test(tx.related_id || '')) tx.related_id = '';
   // 내 계좌 이동: 되돌릴 때 쓰려고 이전 종류를 적어 두고, 되돌리면 지운다.
   if (tx.kind === 'TRANSFER' && oldKind !== 'TRANSFER' && !tx.related_id) tx.related_id = 'kind:' + oldKind;
   if (tx.kind !== 'TRANSFER' && oldKind === 'TRANSFER' && /^kind:/.test(tx.related_id || '')) tx.related_id = '';
@@ -354,12 +359,19 @@ function actionUpdate_(req, ctx) {
   if (req.occurred_at !== undefined) tx.occurred_at = kstIso_(parseIsoMs_(req.occurred_at), false);
   if (!(tx.status === 'PARSE_FAILED' && !amountGiven)) tx.status = statusFor_(tx);
   tx.updated_at = kstIso_(ctx.now(), true);
+  // 입금 정산의 짝 결제: 결제를 먼저 쓰고 입금을 쓴다 (FR-R46).
+  var plan = planSettleLink_(req, tx, oldLink, repo, ctx.now());
+  if (plan.error) return fail_(plan.error);
+  if (isUserSettled_(tx)) tx.related_id = plan.link ? 'settle:' + plan.link : '';
+  plan.changed.forEach(function (p) { repo.updateTransaction(p); });
   repo.updateTransaction(tx);
   // 보고 화면에서 카테고리를 고치면 그 가게를 기억한다 (앞으로 오는 기록에 같은 카테고리).
   if (req.remember_merchant === true && req.category_id !== undefined && (tx.kind === 'PAYMENT' || tx.kind === 'REFUND')) {
     rememberMerchant_(repo, tx.merchant, tx.category_id, ctx.now());
   }
-  return { ok: true, transaction: tx };
+  var res = { ok: true, transaction: tx };
+  if (plan.changed.length) res.settled_with = plan.changed.map(function (p) { return { id: p.id, category_id: p.category_id }; });
+  return res;
 }
 
 /** 소프트 삭제. 이미 지운 기록을 다시 지워도 성공으로 본다. */
@@ -401,7 +413,7 @@ function listCore_(all, ctx) {
     hints: inputHints_(all),
     // 새 앱이 이 서버가 주간 보고, 정산, 내 계좌 이동을 아는지 알아보는 표시. 예전 서버는 이 키가 없다.
     // month, search: 홈 달력과 분석 화면, 검색 (2026-12-17).
-    features: ['report', 'settle', 'settle_pay', 'transfer', 'report_settings', 'month', 'search'].concat(ctx.vapid ? ['push'] : []),
+    features: ['report', 'settle', 'settle_pay', 'settle_link', 'transfer', 'report_settings', 'month', 'search'].concat(ctx.vapid ? ['push'] : []),
     report_settings: readReportSettings_(ctx.repo) // 담뱃값, 내 이름 (FR-R30)
   };
   // 빠른 버튼 목록을 같이 보낸다 (앱을 열 때 요청을 더 하지 않으려고). 못 읽으면 키를 빼서 앱이 가진 사본을 쓰게 한다.
@@ -441,9 +453,16 @@ var SETTLE_PAIR_MS_ = 7 * DAY_MS_;
 function settleRests_(txs) {
   var pays = txs.filter(isSettledSpend_);
   if (!pays.length) return {};
-  var deps = txs.filter(function (d) { return isUserSettled_(d) && !isNaN(Date.parse(d.occurred_at)); })
-    .sort(function (a, b) { return (Number(b.amount) || 0) - (Number(a.amount) || 0) || Date.parse(a.occurred_at) - Date.parse(b.occurred_at); });
   var got = {};
+  // 짝을 이어 둔 입금 (FR-R46)은 그 결제에만 붙고 「짝 없이」는 어디에도 붙지 않는다.
+  var payIds = {};
+  pays.forEach(function (p) { payIds[p.id] = true; });
+  txs.forEach(function (d) {
+    var link = isUserSettled_(d) ? settleLinkOf_(d) : '';
+    if (link && payIds[link]) got[link] = (got[link] || 0) + (Number(d.amount) || 0);
+  });
+  var deps = txs.filter(function (d) { return isUserSettled_(d) && !settleLinkOf_(d) && !isNaN(Date.parse(d.occurred_at)); })
+    .sort(function (a, b) { return (Number(b.amount) || 0) - (Number(a.amount) || 0) || Date.parse(a.occurred_at) - Date.parse(b.occurred_at); });
   deps.forEach(function (d) {
     var at = Date.parse(d.occurred_at);
     var amount = Number(d.amount) || 0;

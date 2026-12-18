@@ -385,7 +385,7 @@ test('보고 화면 파일이 서비스 워커 버전과 함께 올라감', () =
   const fs = require('node:fs');
   const root = path.join(__dirname, '..', 'pwa');
   const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-  assert.match(sw, /const VERSION = 'v57';/);
+  assert.match(sw, /const VERSION = 'v58';/);
   const rep = fs.readFileSync(path.join(root, 'js', 'report.js'), 'utf8');
   assert.ok(rep.includes('export async function renderReport'), '분석 화면 (FR-R31)');
   assert.ok(sw.includes("'./js/report.js'"), '보고 화면 파일도 오프라인 저장');
@@ -718,4 +718,15 @@ test('기기 안 검색 합계: 정산된 결제는 빼고 차액만 (FR-R45)', 
     { id: 'c', kind: 'PAYMENT', merchant: '삼성카드', amount: 1000, category_id: '', occurred_at: '2026-12-16T11:37:00+09:00' },
   ], '삼성');
   assert.equal(r.total, 8400);
+});
+
+test('입금 정산 칸 (FR-R46): 짝 결제 한 줄, 다른 결제, 짝 없이, 인터넷이 없으면 auto', () => {
+  const fs = require('node:fs');
+  const rec = fs.readFileSync(path.join(__dirname, '..', 'pwa', 'js', 'record.js'), 'utf8');
+  assert.match(rec, /t\.kind === 'DEPOSIT' && has\('settle_link'\)\) form\.append\(settleBox/);
+  assert.match(rec, /call\('settle_pick', \{ id: t\.id \}\)/);
+  assert.match(rec, /payLabel\(cands\[0\]\) \+ '과 정산합니다'/);
+  assert.match(rec, /settle_with: id/);
+  assert.match(rec, /return settleWith\('auto'\)/);
+  for (const w of ['이 결제와 정산', '다른 결제', '짝 없이 정산', '짝 바꾸기', '짝 결제 잇기', '정산 풀기']) assert.ok(rec.includes(`'${w}'`), w);
 });
