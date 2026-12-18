@@ -1,9 +1,10 @@
 /**
  * 웹 푸시 (FR-I10, FR-I13~I16, 사용자 결정 2026-12-15).
  *
- * 방식: 내용 없는 푸시. 서버는 VAPID(ES256) 서명만 하고 본문 없이 푸시 서비스에 보낸다.
- * 폰의 서비스 워커가 푸시를 받으면 push_note로 문구를 받아 알림을 띄운다.
- * 그래서 본문 암호화가 필요 없고, 잠금 화면 문구(가맹점, 금액 없음)는 서버가 정한다.
+ * 방식 (2026-12-18부터): 구독에 암호화 키가 있으면 문구, 열 주소, 기록 사본을 RFC 8291로 암호화해 담아 보낸다
+ * (72_push_crypto.js). 서비스 워커는 받자마자 문구 한 줄로 알림을 띄우고 되묻지 않는다.
+ * 키가 없거나 푸시 서비스가 암호화한 푸시를 거절하면 예전처럼 본문 없이 보내고 서비스 워커가 push_note로 되묻는다.
+ * 잠금 화면 문구(가맹점, 금액 없음)는 서버가 정한다.
  *
  * Apps Script에는 타원곡선 서명이 없어서 P-256 ECDSA를 BigInt로 직접 계산한다.
  * BigInt 글자(0n)는 쓰지 않는다. 문법을 모르는 실행 환경에서도 다른 파일까지 깨지지 않게 하려고.
@@ -14,7 +15,7 @@
  *
  * ctx에 더 받는 것 (없으면 푸시만 꺼진다):
  *   ctx.vapid: { get() -> 비밀키 hex 또는 null, set(hex) }   (스크립트 속성, 시트에 두지 않는다)
- *   ctx.http(url, { method, headers, payload }) -> { code, body }   (UrlFetchApp)
+ *   ctx.http(url, { method, headers, payload }) -> { code, body }   (UrlFetchApp, payload는 문자열 또는 0~255 바이트 배열)
  *   ctx.after(fn)   응답을 보낸 뒤가 아니라 잠금을 푼 뒤에 할 일 (기록 저장을 먼저 끝내려고)
  */
 
@@ -33,7 +34,10 @@ var PUSH_NOTES_MAX_ = 20;
 var PUSH_LOG_MAX_ = 30;
 var PUSH_NOTE_FRESH_MS_ = 24 * 60 * 60 * 1000;
 var PUSH_JWT_TTL_SEC_ = 60 * 60;
-var PUSH_MORNING_HOUR_ = 8;
+// 밤사이 묶음: 0시부터 이 시각 전까지 받은 결제 (사용자 결정 2026-12-18: 0~6시, 전에는 0~8시).
+var PUSH_MORNING_HOUR_ = 6;
+// 묶음을 보내는 마지막 시각. 이 뒤에는 밤사이 알림을 보내지 않는다.
+var PUSH_MORNING_LAST_HOUR_ = 12;
 var PUSH_SUBJECT_ = 'https://rgtuu.github.io/iyu-gagyebu/';
 // 서버가 요청을 보내는 곳이라 알려진 푸시 서비스만 받는다.
 var PUSH_HOSTS_ = [/^web\.push\.apple\.com$/, /^fcm\.googleapis\.com$/, /^updates\.push\.services\.mozilla\.com$/, /^[a-z0-9-]+\.notify\.windows\.com$/];
@@ -263,19 +267,19 @@ function pushOrigin_(endpoint) {
   return /^https:\/\/[^\/]+/.exec(endpoint)[0];
 }
 
-/** 본문 없는 푸시 요청. Urgency high: 잠금 화면에서도 바로 오게. */
-function buildPushRequest_(ctx, endpoint) {
+/** 푸시 요청. body(암호화한 바이트)가 없으면 본문 없는 푸시. Urgency high: 잠금 화면에서도 바로 오게. */
+function buildPushRequest_(ctx, endpoint, body) {
   var jwt = vapidJwt_(ctx, pushOrigin_(endpoint));
-  return {
-    url: endpoint,
-    method: 'post',
-    headers: {
-      TTL: '86400',
-      Urgency: 'high',
-      Authorization: 'vapid t=' + jwt + ', k=' + vapidPublic_(ctx)
-    },
-    payload: ''
+  var headers = {
+    TTL: '86400',
+    Urgency: 'high',
+    Authorization: 'vapid t=' + jwt + ', k=' + vapidPublic_(ctx)
   };
+  if (body && body.length) {
+    headers['Content-Encoding'] = 'aes128gcm';
+    headers['Content-Type'] = 'application/octet-stream';
+  }
+  return { url: endpoint, method: 'post', headers: headers, payload: body && body.length ? body : '' };
 }
 
 // ---- 저장 (settings 탭: push_subs, push_notes, push_state) ----
@@ -306,7 +310,7 @@ function pushState_(repo) {
 }
 
 /** 알림 한 건을 적어 두고, 잠금을 푼 뒤 보낼 일을 건다. */
-function queuePush_(ctx, kind, extra) {
+function queuePush_(ctx, kind, extra, snap) {
   if (!ctx.vapid || !ctx.http || !pushSubs_(ctx.repo).length) return null;
   var notes = readJsonSetting_(ctx.repo, 'push_notes', []);
   if (!Array.isArray(notes)) notes = [];
@@ -314,20 +318,77 @@ function queuePush_(ctx, kind, extra) {
   Object.keys(extra || {}).forEach(function (k) { note[k] = extra[k]; });
   notes.push(note);
   writeJsonSetting_(ctx, 'push_notes', notes.slice(-PUSH_NOTES_MAX_));
-  var info = { kind: kind, tx_id: note.tx_id || note.first_id || '' };
+  var info = pushInfo_(ctx, note, snap);
   if (ctx.after) ctx.after(function () { return sendPushAll_(ctx, false, info); });
   else sendPushAll_(ctx, true, info);
   return note;
 }
 
-function pushSendOnce_(ctx, endpoint) {
+/** 결제 알림에 담을 기록 사본. 기록 화면이 서버를 다시 부르지 않고 그릴 만큼만. */
+function pushSnap_(tx) {
+  return {
+    id: tx.id, merchant: tx.merchant, amount: tx.amount, amount_parsed: tx.amount_parsed,
+    kind: tx.kind, source: tx.source, status: tx.status, occurred_at: tx.occurred_at
+  };
+}
+
+/** 보낼 일에 넘기는 것: 기록용 정보와 암호화해 담을 내용. */
+function pushInfo_(ctx, note, snap) {
+  var out = noteOut_(note);
+  var content = { v: 1, id: out.id, k: out.kind, t: out.text, u: out.url };
+  if (snap) content.tx = snap;
+  var info = {
+    kind: note.kind, tx_id: note.tx_id || note.first_id || '', note_id: note.id,
+    content: JSON.stringify(content), queued: Date.now()
+  };
+  if (ctx.started) info.ingest_ms = Date.now() - ctx.started;
+  return info;
+}
+
+function pushSendOnce_(ctx, endpoint, body) {
   try {
-    var req = buildPushRequest_(ctx, endpoint);
+    var req = buildPushRequest_(ctx, endpoint, body);
     return ctx.http(req.url, { method: req.method, headers: req.headers, payload: req.payload });
   } catch (e) {
     console.error('push send: ' + e);
-    return { code: 0, body: 'error' };
+    return { code: 0, body: 'error: ' + String(e && e.message || e).slice(0, 100) };
   }
+}
+
+/** 암호화한 푸시를 푸시 서비스가 거절한 것(구독이 없어진 404, 410은 빼고). 이때는 본문 없이 다시 보낸다. */
+function pushEncRejected_(code) {
+  return code >= 400 && code < 500 && code !== 404 && code !== 410 && code !== 429;
+}
+
+/**
+ * 한 구독에 보낸다. 키가 있으면 암호화해 담고, 거절되거나 암호화가 실패하면 본문 없이 보낸다.
+ * 0, 429, 5xx면 같은 방식으로 한 번 더. 돌려주는 것: { res, tries, enc, enc_ms, enc_error }
+ */
+function pushSendSub_(ctx, s, info) {
+  var body = null, encMs = null, encError = '';
+  if (info && info.content && s.p256dh && s.auth) {
+    var t0 = Date.now();
+    try {
+      body = encryptPushPayload_(s.p256dh, s.auth, info.content);
+    } catch (e) {
+      encError = 'encrypt: ' + String(e && e.message || e).slice(0, 60);
+      console.error('push encrypt: ' + e);
+    }
+    encMs = Date.now() - t0;
+  }
+  var tries = 1;
+  var res = pushSendOnce_(ctx, s.endpoint, body);
+  if (pushRetryable_(res.code)) { res = pushSendOnce_(ctx, s.endpoint, body); tries++; }
+  var enc = !!body;
+  // 0: Apps Script가 바이트 본문이나 헤더를 받지 않아 예외가 난 경우도 여기로 (본문 없이는 지금까지 늘 됐다).
+  if (body && (pushEncRejected_(res.code) || res.code === 0)) {
+    encError = 'rejected ' + res.code + ': ' + String(res.body || '').slice(0, 60);
+    enc = false;
+    res = pushSendOnce_(ctx, s.endpoint, null);
+    tries++;
+    if (pushRetryable_(res.code)) { res = pushSendOnce_(ctx, s.endpoint, null); tries++; }
+  }
+  return { res: res, tries: tries, enc: enc, enc_ms: encMs, enc_error: encError };
 }
 
 /** 답을 못 받았거나(0) 429, 5xx면 한 번 더 보낸다. */
@@ -351,12 +412,13 @@ function sendPushAll_(ctx, insideLock, info) {
   var subs = pushSubs_(ctx.repo);
   var results = [];
   var gone = {};
+  var encMs = null;
   subs.forEach(function (s) {
-    var res = pushSendOnce_(ctx, s.endpoint);
-    var tries = 1;
-    if (pushRetryable_(res.code)) { res = pushSendOnce_(ctx, s.endpoint); tries = 2; }
+    var r = pushSendSub_(ctx, s, info);
+    var res = r.res;
     if (res.code === 404 || res.code === 410) gone[s.endpoint] = true;
-    results.push({ host: /^https:\/\/([^\/]+)/.exec(s.endpoint)[1], status: res.code, body: String(res.body || '').slice(0, 200), tries: tries });
+    if (r.enc_ms !== null) encMs = Math.max(encMs || 0, r.enc_ms);
+    results.push({ host: /^https:\/\/([^\/]+)/.exec(s.endpoint)[1], status: res.code, body: String(res.body || '').slice(0, 200), tries: r.tries, enc: r.enc, enc_error: r.enc_error });
   });
   var entry = {
     at: kstIso_(ctx.now(), true),
@@ -364,15 +426,29 @@ function sendPushAll_(ctx, insideLock, info) {
     tx_id: (info && info.tx_id) || '',
     subs: subs.length,
     sent: results.map(function (r) {
-      var o = { host: r.host, status: r.status, tries: r.tries };
+      var o = { host: r.host, status: r.status, tries: r.tries, enc: r.enc };
+      if (r.enc_error) o.enc_error = r.enc_error;
       if (r.status < 200 || r.status >= 300) o.reason = r.body.slice(0, 80);
       return o;
     }),
     dropped: Object.keys(gone).length
   };
+  if (encMs !== null) entry.enc_ms = encMs;
+  if (info && info.ingest_ms !== undefined) entry.ingest_ms = info.ingest_ms;
+  if (info && info.queued) entry.send_ms = Date.now() - info.queued;
+  // 모든 구독에 암호화로 갔으면 폰이 되묻지 않으므로 받아 감으로 표시 (나중의 되묻기가 이 문구를 받아 가지 않게).
+  var allEnc = results.length > 0 && results.every(function (r) { return r.enc && r.status >= 200 && r.status < 300; });
   var save = function () {
     if (entry.dropped) {
       writeJsonSetting_(ctx, 'push_subs', pushSubs_(ctx.repo).filter(function (s) { return !gone[s.endpoint]; }));
+    }
+    if (allEnc && info && info.note_id) {
+      var notes = readJsonSetting_(ctx.repo, 'push_notes', []);
+      if (Array.isArray(notes)) {
+        var hit = false;
+        notes.forEach(function (n) { if (n.id === info.note_id && !n.shown) { n.shown = true; n.via = 'push'; hit = true; } });
+        if (hit) writeJsonSetting_(ctx, 'push_notes', notes);
+      }
     }
     appendPushLog_(ctx, entry);
   };
@@ -412,16 +488,22 @@ function kstDayKey_(ms) {
   return p.y + '-' + (p.mo < 10 ? '0' : '') + p.mo + '-' + (p.d < 10 ? '0' : '') + p.d;
 }
 
-/** 서버가 받은 시각이 밤 12시~아침 8시이고 오늘 아침 묶음을 아직 안 보냈으면 미룬다. */
+/** 서버가 받은 시각이 밤 12시~아침 6시이고 오늘 아침 묶음을 아직 안 보냈으면 미룬다. 6시 정각부터는 바로 보낸다. */
 function pushDeferred_(ctx) {
   var now = ctx.now();
   return kstParts_(now).h < PUSH_MORNING_HOUR_ && pushState_(ctx.repo).morning_done !== kstDayKey_(now);
 }
 
+/** 밤사이 묶음을 보낼 시간대인지 (시트를 읽지 않고 시각만 본다). */
+function pushMorningDue_(ctx) {
+  var h = kstParts_(ctx.now()).h;
+  return h >= PUSH_MORNING_HOUR_ && h < PUSH_MORNING_LAST_HOUR_;
+}
+
 /** 문자 기록을 저장한 뒤 부른다. */
 function onIngestedForPush_(ctx, tx) {
   if (!isPushPayment_(tx) || pushDeferred_(ctx)) return;
-  queuePush_(ctx, 'payment', { tx_id: tx.id });
+  queuePush_(ctx, 'payment', { tx_id: tx.id }, pushSnap_(tx));
 }
 
 /** 주간 보고를 저장한 뒤 부른다. 같은 주는 한 번만. */
@@ -466,12 +548,15 @@ function runEveningPush_(ctx) {
   return { ok: true, sent: true, count: list.length };
 }
 
-/** 아침 8시 트리거: 밤사이(서버가 받은 시각 0~8시) 들어와 아직 이유가 빈 결제를 묶어서 한 번. */
+/** 아침 묶음: 밤사이(서버가 받은 시각 0~6시) 들어와 아직 이유가 빈 결제를 묶어서 한 번. 6시 뒤 첫 10분 트리거가 부르고 8시 트리거는 예비다. */
 function runMorningPush_(ctx) {
   var now = ctx.now();
   var day = kstDayKey_(now);
   var st = pushState_(ctx.repo);
   if (st.morning_done === day) return { ok: true, sent: false };
+  // 6시 전에는 아직 밤사이다. 낮 12시가 넘었으면 밤사이 알림을 보내지 않는다 (10분 트리거가 부르므로).
+  var hour = kstParts_(now).h;
+  if (hour < PUSH_MORNING_HOUR_ || hour >= PUSH_MORNING_LAST_HOUR_) return { ok: true, sent: false, outside: true };
   healSubscriptionsSafe_(ctx);
   var start = kstDayStart_(now);
   var end = Math.min(now + 1, start + PUSH_MORNING_HOUR_ * 60 * 60 * 1000);
@@ -491,19 +576,38 @@ function actionPushKey_(req, ctx) {
   return { ok: true, key: vapidPublic_(ctx) };
 }
 
-/** push_subscribe (쓰기): { endpoint }. 내용 없는 푸시라 암호화 키는 받지 않는다. */
+/** push_subscribe (쓰기): { endpoint, keys: { p256dh, auth } }. 키는 v53 앱부터 보낸다. 없으면 본문 없이 보낸다. */
 function actionPushSubscribe_(req, ctx) {
   if (!ctx.vapid) return fail_('push_unavailable');
   if (!pushEndpointOk_(req.endpoint)) return fail_('bad_endpoint');
+  var keys = null;
+  if (req.keys !== undefined && req.keys !== null) {
+    keys = pushKeysOk_(req.keys);
+    if (!keys) return fail_('bad_keys');
+  }
   var before = pushSubs_(ctx.repo);
-  var added = !before.some(function (s) { return s.endpoint === req.endpoint; });
+  var old = before.filter(function (s) { return s.endpoint === req.endpoint; })[0];
+  var added = !old;
   var subs = before.filter(function (s) { return s.endpoint !== req.endpoint; });
-  subs.push({ endpoint: req.endpoint, at: kstIso_(ctx.now(), true) });
+  var sub = { endpoint: req.endpoint, at: kstIso_(ctx.now(), true) };
+  // 키를 안 보낸 옛 앱이면 저장된 키를 그대로 둔다.
+  if (keys) { sub.p256dh = keys.p256dh; sub.auth = keys.auth; } else if (old && old.p256dh && old.auth) { sub.p256dh = old.p256dh; sub.auth = old.auth; }
+  var keysNew = !!keys && !(old && old.p256dh === keys.p256dh && old.auth === keys.auth);
+  subs.push(sub);
   writeJsonSetting_(ctx, 'push_subs', subs.slice(-PUSH_SUBS_MAX_));
   var count = Math.min(subs.length, PUSH_SUBS_MAX_);
   // 서버에 없던 주소가 들어오면 남긴다: 앱이 켜질 때 되살린 것인지 알 수 있게 (FR-I13, 2026-12-17).
-  if (added) appendPushLog_(ctx, { at: kstIso_(ctx.now(), true), kind: 'subscribe', host: /^https:\/\/([^\/]+)/.exec(req.endpoint)[1], subs: count });
-  return { ok: true, count: count, added: added };
+  if (added || keysNew) appendPushLog_(ctx, { at: kstIso_(ctx.now(), true), kind: 'subscribe', host: /^https:\/\/([^\/]+)/.exec(req.endpoint)[1], subs: count, added: added, keys: !!sub.p256dh });
+  return { ok: true, count: count, added: added, keys: !!sub.p256dh };
+}
+
+/** 구독 키: p256dh는 65바이트(0x04로 시작), auth는 16바이트. 맞으면 base64url 그대로 돌려준다. */
+function pushKeysOk_(k) {
+  if (!k || typeof k !== 'object' || typeof k.p256dh !== 'string' || typeof k.auth !== 'string') return null;
+  if (k.p256dh.length > 120 || k.auth.length > 40) return null;
+  var p = b64urlToBytes_(k.p256dh), a = b64urlToBytes_(k.auth);
+  if (!p || p.length !== 65 || p[0] !== 4 || !a || a.length !== 16) return null;
+  return { p256dh: k.p256dh.replace(/=+$/, ''), auth: k.auth.replace(/=+$/, '') };
 }
 
 /** push_unsubscribe (쓰기): { endpoint }. 없어도 성공. */
@@ -521,10 +625,11 @@ function actionPushTest_(req, ctx) {
   if (!pushSubs_(ctx.repo).length) return fail_('no_subscription');
   var notes = readJsonSetting_(ctx.repo, 'push_notes', []);
   if (!Array.isArray(notes)) notes = [];
-  notes.push({ id: ulid_(ctx.now()), kind: 'test', at: ctx.now(), shown: false });
+  var note = { id: ulid_(ctx.now()), kind: 'test', at: ctx.now(), shown: false };
+  notes.push(note);
   writeJsonSetting_(ctx, 'push_notes', notes.slice(-PUSH_NOTES_MAX_));
   var t0 = Date.now();
-  var results = sendPushAll_(ctx, true, { kind: 'test' });
+  var results = sendPushAll_(ctx, true, pushInfo_(ctx, note, null));
   return { ok: true, results: results, ms: Date.now() - t0 };
 }
 

@@ -152,7 +152,7 @@ test('구독이 없으면 아무것도 하지 않고, 같은 문자가 다시 �
   assert.equal(env.sent.length, 0, '중복 문자');
 });
 
-test('밤 12시~8시에 받은 결제는 미뤘다가 아침 8시에 한 번에 묶는다', () => {
+test('밤 12시~6시에 받은 결제는 미뤘다가 6시 뒤 첫 10분 트리거에서 한 번에 묶는다', () => {
   const env = pushEnv('2026-12-15T00:00:00+09:00');
   subscribe(env);
   const a = env.ingestAt('2026-12-16T00:30:00+09:00', hana('12/16 00:30', '14,200', '택시'));
@@ -163,7 +163,7 @@ test('밤 12시~8시에 받은 결제는 미뤘다가 아침 8시에 한 번에 
   // 그중 하나는 아침 전에 이유를 적었다
   env.w({ action: 'update', id: c.id, reason: '물' });
 
-  env.clock.t = Date.parse('2026-12-16T07:52:00+09:00'); // 트리거는 앞뒤 15분
+  env.clock.t = Date.parse('2026-12-16T06:04:00+09:00'); // 6시 뒤 첫 10분 트리거
   const m = plain(env.core.runMorningPush_(env.ctx));
   env.runJobs();
   assert.equal(m.count, 2);
@@ -175,8 +175,8 @@ test('밤 12시~8시에 받은 결제는 미뤘다가 아침 8시에 한 번에 
   env.core.runMorningPush_(env.ctx);
   env.runJobs();
   assert.equal(env.sent.length, 1);
-  // 아침 묶음을 보낸 뒤 8시 전에 온 결제는 바로 보낸다
-  env.ingestAt('2026-12-16T07:58:00+09:00', hana('12/16 07:58', '1,500', 'CU'));
+  // 아침 묶음을 보낸 뒤 온 결제는 바로 보낸다
+  env.ingestAt('2026-12-16T06:30:00+09:00', hana('12/16 06:30', '1,500', 'CU'));
   assert.equal(env.sent.length, 2);
 });
 
@@ -294,7 +294,7 @@ test('전송 기록: 결제 알림은 push_log에 종류, 기록 id, 상태 코�
   const sent = out.log[1];
   assert.equal(sent.kind, 'payment');
   assert.equal(sent.tx_id, r.id);
-  assert.deepEqual(sent.sent, [{ host: 'web.push.apple.com', status: 201, tries: 1 }]);
+  assert.deepEqual(sent.sent, [{ host: 'web.push.apple.com', status: 201, tries: 1, enc: false }]);
   assert.equal(sent.dropped, 0);
   assert.deepEqual(out.notes.map((n) => [n.kind, n.tx_id, n.shown]), [['payment', r.id, false]]);
   assert.ok(!JSON.stringify(out).includes(APPLE), '구독 주소 전체가 없어야 함');
@@ -313,13 +313,13 @@ test('전송 기록: 503이면 한 번 더 보내고, 410이면 구독을 지운
   env.ingestAt('2026-12-17T18:07:00+09:00', hana('12/17 18:07', '10,070', '토스퀵계좌이체'));
   assert.equal(env.sent.length, 2);
   let log = env.core.readJsonSetting_(env.repo, 'push_log', []);
-  assert.deepEqual(plainLast(log).sent, [{ host: 'web.push.apple.com', status: 201, tries: 2 }]);
+  assert.deepEqual(plainLast(log).sent, [{ host: 'web.push.apple.com', status: 201, tries: 2, enc: false }]);
 
   env.ctx.http = () => ({ code: 410, body: '{"reason":"Unregistered"}' });
   env.ingestAt('2026-12-17T18:20:00+09:00', hana('12/17 18:20', '4,500', '스타벅스'));
   log = env.core.readJsonSetting_(env.repo, 'push_log', []);
   const last = plainLast(log);
-  assert.deepEqual(last.sent, [{ host: 'web.push.apple.com', status: 410, tries: 1, reason: '{"reason":"Unregistered"}' }]);
+  assert.deepEqual(last.sent, [{ host: 'web.push.apple.com', status: 410, tries: 1, enc: false, reason: '{"reason":"Unregistered"}' }]);
   assert.equal(last.dropped, 1);
   assert.equal(env.core.pushSubs_(env.repo).length, 0);
 
@@ -360,4 +360,175 @@ test('push_note: 폰이 못 받아 간 결제 알림은 그 기록에 이유를 
   const report = env.w({ action: 'report_token' }).token;
   const notes = env.post({ token: report, action: 'push_log' }).notes;
   assert.deepEqual(notes.map((n) => [n.tx_id, n.shown, !!n.stale]), [[a.id, true, true], [b.id, true, false]]);
+});
+
+// ---- 내용을 암호화해 담은 푸시 (RFC 8291, 2026-12-18) ----
+
+/** 폰 쪽 키: 브라우저가 구독할 때 만드는 것과 같은 꼴. */
+function phoneKeys() {
+  const ecdh = crypto.createECDH('prime256v1');
+  ecdh.generateKeys();
+  const auth = crypto.randomBytes(16);
+  return { ecdh, auth, keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: auth.toString('base64url') } };
+}
+
+/** 브라우저가 하는 풀기 (RFC 8291, RFC 8188). Node 표준 라이브러리만 쓴다. */
+function decryptPush(bytes, phone) {
+  const b = Buffer.from(bytes);
+  const salt = b.subarray(0, 16);
+  const rs = b.readUInt32BE(16);
+  const idlen = b[20];
+  const asPub = b.subarray(21, 21 + idlen);
+  const ct = b.subarray(21 + idlen);
+  const hmac = (k, m) => crypto.createHmac('sha256', k).update(m).digest();
+  const shared = phone.ecdh.computeSecret(asPub);
+  const prkKey = hmac(phone.auth, shared);
+  const ikm = hmac(prkKey, Buffer.concat([Buffer.from('WebPush: info\0'), phone.ecdh.getPublicKey(), asPub, Buffer.from([1])]));
+  const prk = hmac(salt, ikm);
+  const cek = hmac(prk, Buffer.from('Content-Encoding: aes128gcm\0\x01', 'latin1')).subarray(0, 16);
+  const nonce = hmac(prk, Buffer.from('Content-Encoding: nonce\0\x01', 'latin1')).subarray(0, 12);
+  const d = crypto.createDecipheriv('aes-128-gcm', cek, nonce);
+  d.setAuthTag(ct.subarray(ct.length - 16));
+  const pt = Buffer.concat([d.update(ct.subarray(0, ct.length - 16)), d.final()]);
+  assert.equal(pt[pt.length - 1], 2, '마지막 레코드 표시');
+  return { rs, idlen, data: JSON.parse(pt.subarray(0, pt.length - 1).toString('utf8')) };
+}
+
+test('AES: FIPS-197 시험값, GCM은 Node와 같은 결과', () => {
+  const core = loadCore();
+  const key = [...Buffer.from('000102030405060708090a0b0c0d0e0f', 'hex')];
+  const pt = [...Buffer.from('00112233445566778899aabbccddeeff', 'hex')];
+  assert.equal(Buffer.from(core.aesBlock_(core.aesExpandKey_(key), pt)).toString('hex'), '69c4e0d86a7b0430d8cdb78070b4c55a');
+  for (const len of [0, 1, 15, 16, 17, 100, 333]) {
+    const k = crypto.randomBytes(16); const iv = crypto.randomBytes(12); const m = crypto.randomBytes(len);
+    const c = crypto.createCipheriv('aes-128-gcm', k, iv);
+    const want = Buffer.concat([c.update(m), c.final(), c.getAuthTag()]);
+    assert.equal(Buffer.from(core.aesGcmEncrypt_([...k], [...iv], [...m])).toString('hex'), want.toString('hex'), 'len ' + len);
+  }
+});
+
+test('암호화: 무작위 폰 키 10개로 만든 본문을 Node가 풀고, 머리는 salt, 4096, 65바이트 공개키', () => {
+  const core = loadCore();
+  for (let i = 0; i < 10; i++) {
+    const phone = phoneKeys();
+    const text = JSON.stringify({ v: 1, t: '작성이 필요한 지출이 있습니다.', u: '#/r/X' + i + '?push=1', i });
+    const body = core.encryptPushPayload_(phone.keys.p256dh, phone.keys.auth, text);
+    assert.ok(Array.from(body).every((x) => x >= 0 && x <= 255));
+    const out = decryptPush(body, phone);
+    assert.equal(out.rs, 4096);
+    assert.equal(out.idlen, 65);
+    assert.equal(out.data.i, i);
+  }
+  const phone = phoneKeys();
+  assert.throws(() => core.encryptPushPayload_(phone.keys.p256dh, 'AAAA', 'x'));
+  const off = Buffer.from(phone.ecdh.getPublicKey()); off[64] ^= 1; // 곡선 밖의 점
+  assert.throws(() => core.encryptPushPayload_(off.toString('base64url'), phone.keys.auth, 'x'));
+});
+
+test('결제 알림: 키가 있으면 문구, 열 주소, 기록 사본을 암호화해 담고 폰이 되묻지 않은 것으로 표시한다', () => {
+  const env = pushEnv('2026-12-18T09:00:00+09:00');
+  const phone = phoneKeys();
+  const s = env.w({ action: 'push_subscribe', endpoint: APPLE, keys: phone.keys });
+  assert.equal(s.ok, true);
+  assert.equal(s.keys, true);
+  env.ctx.started = Date.now();
+  const r = env.ingestAt('2026-12-18T09:10:00+09:00', hana('12/18 09:10', '10,070', '(주)비케이알'));
+  assert.equal(env.sent.length, 1);
+  const { opts } = env.sent[0];
+  assert.equal(opts.headers['Content-Encoding'], 'aes128gcm');
+  assert.equal(opts.headers['Content-Type'], 'application/octet-stream');
+  const { data } = decryptPush(opts.payload, phone);
+  assert.equal(data.v, 1);
+  assert.equal(data.k, 'payment');
+  assert.equal(data.t, '작성이 필요한 지출이 있습니다.');
+  assert.equal(data.u, `#/r/${r.id}?push=1`);
+  assert.equal(data.tx.id, r.id);
+  assert.equal(data.tx.merchant, '(주)비케이알');
+  assert.equal(data.tx.amount_parsed, 10070);
+  assert.equal(data.tx.status, 'PENDING_REASON');
+  assert.equal(data.t.includes('비케이알') || data.t.includes('10,070'), false, '잠금 화면 문구에는 가맹점과 금액이 없다');
+  // 되묻기가 오더라도 같은 문구를 다시 받아 가지 않는다
+  const notes = plain(env.core.readJsonSetting_(env.repo, 'push_notes', []));
+  assert.deepEqual(notes.map((n) => [n.shown, n.via]), [[true, 'push']]);
+  const log = plainLast(env.core.readJsonSetting_(env.repo, 'push_log', []));
+  assert.deepEqual(log.sent, [{ host: 'web.push.apple.com', status: 201, tries: 1, enc: true }]);
+  assert.equal(typeof log.enc_ms, 'number');
+  assert.equal(typeof log.ingest_ms, 'number');
+  assert.equal(typeof log.send_ms, 'number');
+});
+
+test('암호화한 푸시를 거절(400)하면 본문 없이 다시 보내고 문구는 되묻기용으로 남긴다', () => {
+  const env = pushEnv('2026-12-18T09:00:00+09:00');
+  const phone = phoneKeys();
+  env.w({ action: 'push_subscribe', endpoint: APPLE, keys: phone.keys });
+  env.ctx.http = (url, opts) => { env.sent.push({ url, opts }); return Array.isArray(opts.payload) ? { code: 400, body: 'BadEncryption' } : { code: 201, body: '' }; };
+  env.ingestAt('2026-12-18T09:10:00+09:00', hana('12/18 09:10', '4,500', '스타벅스'));
+  assert.equal(env.sent.length, 2);
+  assert.equal(env.sent[1].opts.payload, '');
+  assert.equal(env.sent[1].opts.headers['Content-Encoding'], undefined);
+  const log = plainLast(env.core.readJsonSetting_(env.repo, 'push_log', []));
+  assert.equal(log.sent[0].status, 201);
+  assert.equal(log.sent[0].enc, false);
+  assert.match(log.sent[0].enc_error, /^rejected 400/);
+  assert.equal(env.w({ action: 'push_note' }).note.text, '작성이 필요한 지출이 있습니다.');
+});
+
+test('구독 키: 잘못된 키는 거절, 키 없이 다시 올린 옛 앱은 저장된 키를 지우지 않음, 키가 없으면 본문 없이', () => {
+  const env = pushEnv('2026-12-18T09:00:00+09:00');
+  assert.equal(env.w({ action: 'push_subscribe', endpoint: APPLE, keys: { p256dh: 'abc', auth: 'def' } }).error, 'bad_keys');
+  assert.equal(env.w({ action: 'push_subscribe', endpoint: APPLE }).keys, false);
+  env.ingestAt('2026-12-18T09:10:00+09:00', hana('12/18 09:10', '4,500', '스타벅스'));
+  assert.equal(env.sent[0].opts.payload, '');
+  const phone = phoneKeys();
+  assert.equal(env.w({ action: 'push_subscribe', endpoint: APPLE, keys: phone.keys }).keys, true);
+  assert.equal(env.w({ action: 'push_subscribe', endpoint: APPLE }).keys, true, '옛 앱이 키 없이 올려도 그대로');
+  const subs = plain(env.core.pushSubs_(env.repo));
+  assert.equal(subs.length, 1);
+  assert.equal(subs[0].p256dh, phone.keys.p256dh);
+  env.ingestAt('2026-12-18T09:20:00+09:00', hana('12/18 09:20', '1,300', 'GS25'));
+  assert.equal(decryptPush(env.sent[1].opts.payload, phone).data.k, 'payment');
+});
+
+test('밤사이 경계: 5시 59분은 미루고 6시 정각부터 바로, 묶음은 0~6시 것만', () => {
+  const env = pushEnv('2026-12-18T00:00:00+09:00');
+  subscribe(env);
+  const a = env.ingestAt('2026-12-19T05:59:59+09:00', hana('12/19 05:59', '3,000', 'CU'));
+  assert.equal(env.sent.length, 0);
+  env.ingestAt('2026-12-19T06:00:00+09:00', hana('12/19 06:00', '2,000', 'GS25'));
+  assert.equal(env.sent.length, 1, '6시 정각은 바로');
+  env.w({ action: 'push_note' });
+  env.clock.t = Date.parse('2026-12-19T06:05:00+09:00');
+  assert.equal(env.core.pushMorningDue_(env.ctx), true);
+  const m = plain(env.core.runMorningPush_(env.ctx));
+  env.runJobs();
+  assert.equal(m.count, 1);
+  const n = env.w({ action: 'push_note' }).note;
+  assert.equal(n.text, '밤사이 작성이 필요한 지출이 1건 있습니다.');
+  assert.equal(n.url, `#/r/${a.id}?chain=1`);
+});
+
+test('밤사이 묶음은 6시 전이나 낮 12시 뒤에는 보내지 않는다', () => {
+  const env = pushEnv('2026-12-18T00:00:00+09:00');
+  subscribe(env);
+  env.ingestAt('2026-12-19T03:00:00+09:00', hana('12/19 03:00', '3,000', 'CU'));
+  env.clock.t = Date.parse('2026-12-19T05:50:00+09:00');
+  assert.equal(env.core.pushMorningDue_(env.ctx), false);
+  assert.equal(plain(env.core.runMorningPush_(env.ctx)).outside, true);
+  env.clock.t = Date.parse('2026-12-19T12:10:00+09:00');
+  assert.equal(env.core.pushMorningDue_(env.ctx), false);
+  assert.equal(plain(env.core.runMorningPush_(env.ctx)).outside, true);
+  env.runJobs();
+  assert.equal(env.sent.length, 0);
+});
+
+test('Apps Script가 바이트 본문을 못 보내 예외가 나도 본문 없이 다시 보낸다', () => {
+  const env = pushEnv('2026-12-18T09:00:00+09:00');
+  env.w({ action: 'push_subscribe', endpoint: APPLE, keys: phoneKeys().keys });
+  env.ctx.http = (url, opts) => { env.sent.push({ url, opts }); if (Array.isArray(opts.payload)) throw new Error('Invalid argument: payload'); return { code: 201, body: '' }; };
+  env.ingestAt('2026-12-18T09:10:00+09:00', hana('12/18 09:10', '4,500', '스타벅스'));
+  assert.equal(env.sent.length, 3, '암호화 두 번 (0이라 한 번 더), 본문 없이 한 번');
+  const log = plainLast(env.core.readJsonSetting_(env.repo, 'push_log', []));
+  assert.equal(log.sent[0].status, 201);
+  assert.equal(log.sent[0].enc, false);
+  assert.match(log.sent[0].enc_error, /Invalid argument/);
 });

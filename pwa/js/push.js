@@ -1,5 +1,6 @@
 // 웹 푸시 켜기와 끄기 (FR-I13~I16).
-// 서버(Apps Script)는 내용 없는 푸시만 보낸다. 서비스 워커가 깨어나 push_note로 한 줄 문구와 열 주소를 받아 보여 준다.
+// 구독할 때 암호화 키(p256dh, auth)도 서버에 올린다 (2026-12-18, v53). 서버는 문구와 열 주소와 기록 사본을 암호화해 담아 보내고
+// 서비스 워커는 받자마자 띄운다. 키가 없거나 암호화가 거절되면 서버는 내용 없이 보내고, 서비스 워커가 push_note로 되묻는다.
 // 그래서 서비스 워커가 쓸 저장소 주소와 쓰기 토큰을 이 기기의 Cache Storage(gb-config)에 둔다 (앱과 같은 출처, 밖으로 나가지 않음).
 
 import { call, getConfig } from './api.js';
@@ -7,6 +8,7 @@ import { call, getConfig } from './api.js';
 const CONFIG_CACHE = 'gb-config';
 const CONFIG_KEY = './__gb_config__';
 const OPEN_KEY = './__gb_open__';
+const TX_KEY = (id) => './__gb_tx__/' + id;
 
 /** iPhone은 홈 화면에 추가한 앱에서만 푸시가 된다 (iOS 16.4 이상). */
 export function pushSupported() {
@@ -43,6 +45,23 @@ export async function takePendingOpen(now = Date.now()) {
     const ok = v && typeof v.url === 'string' && /^#\/[0-9A-Za-z/_?=&.-]{0,120}$/.test(v.url) && now - Number(v.at) < 60000 && now - Number(v.at) > -5000;
     return ok ? v.url : null;
   } catch (e) { return null; }
+}
+
+/** 결제 알림에 담겨 온 기록 사본 (서비스 워커가 넣어 둔 것). 없으면 null. */
+export async function readPushTx(id) {
+  if (!('caches' in window) || !id) return null;
+  try {
+    const r = await (await caches.open(CONFIG_CACHE)).match(TX_KEY(id));
+    const t = r ? await r.json() : null;
+    return t && t.id === id ? t : null;
+  } catch (e) { return null; }
+}
+
+/** 구독의 암호화 키. 브라우저가 안 주면 undefined (서버는 내용 없이 보낸다). */
+function subKeys(sub) {
+  const j = sub && typeof sub.toJSON === 'function' ? sub.toJSON() : null;
+  const k = j && j.keys;
+  return k && k.p256dh && k.auth ? { p256dh: k.p256dh, auth: k.auth } : undefined;
 }
 
 export function b64urlToBytes(s) {
@@ -95,10 +114,11 @@ export async function enablePush(keyB64) {
   }
   if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
   await syncSwConfig();
-  await call('push_subscribe', { endpoint: sub.endpoint }, 15000);
+  await call('push_subscribe', { endpoint: sub.endpoint, keys: subKeys(sub) }, 15000);
 }
 
-const SYNC_KEY = 'gb-push-sync';
+// v53에서 이름을 바꿔 켜자마자 한 번 키를 올리게 한다.
+const SYNC_KEY = 'gb-push-sync2';
 const SYNC_EVERY_MS = 12 * 60 * 60 * 1000;
 
 /**
@@ -113,7 +133,7 @@ export async function refreshPush(now = Date.now()) {
   const sub = await (await registration()).pushManager.getSubscription();
   if (!sub) return false;
   await syncSwConfig();
-  await call('push_subscribe', { endpoint: sub.endpoint }, 15000);
+  await call('push_subscribe', { endpoint: sub.endpoint, keys: subKeys(sub) }, 15000);
   try { localStorage.setItem(SYNC_KEY, String(now)); } catch (e) { /* 다음에 다시 올린다 */ }
   return true;
 }

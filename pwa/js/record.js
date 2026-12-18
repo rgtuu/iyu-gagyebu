@@ -8,6 +8,7 @@ import {
   SETTLE, isSettled, transferUndoKind, reasonItems, toggleReason,
 } from './logic.js';
 import { call, isConfigured } from './api.js';
+import { readPushTx } from './push.js';
 
 let ui;
 let state, app, h, emoji, txIcon, go, topbar, backBtn, enqueue, toast, has, findTx, view, setupNeeded, labeled, loadQuick, quickFace;
@@ -21,6 +22,11 @@ export function setup(u) {
 export async function renderRecord(route) {
   if (!isConfigured()) return setupNeeded();
   let tx = findTx(route.id);
+  // 결제 알림으로 열었으면 알림에 담겨 온 사본으로 바로 그린다. 서버를 부르면 4~10초 걸린다 (NFR-R01, 2026-12-18).
+  if (!tx && route.push) {
+    const snap = await readPushTx(route.id);
+    if (pushFits(snap) && snap.status !== 'DONE') return pushForm(snap, route);
+  }
   if (!tx) {
     app.replaceChildren(h('main', { class: 'page' }, topbar('기록', backBtn()), h('p', { class: 'muted center', text: '불러오는 중…' })));
     try {

@@ -217,6 +217,7 @@ function scriptLock_(fn) {
 }
 
 function buildCtx_() {
+  var started = Date.now(); // 요청이 서버에 닿은 때 (시트를 열기 전)
   var props = PropertiesService.getScriptProperties();
   return {
     repo: new SheetRepo_(getSpreadsheet_()),
@@ -231,12 +232,18 @@ function buildCtx_() {
       set: function (v) { props.setProperty('VAPID_PRIVATE_KEY', v); }
     },
     http: function (url, opts) {
-      var res = UrlFetchApp.fetch(url, {
-        method: opts.method, headers: opts.headers, payload: opts.payload,
-        muteHttpExceptions: true, followRedirects: false
+      var o = { method: opts.method, muteHttpExceptions: true, followRedirects: false };
+      var headers = {};
+      Object.keys(opts.headers || {}).forEach(function (k) {
+        if (k.toLowerCase() === 'content-type') o.contentType = opts.headers[k]; else headers[k] = opts.headers[k];
       });
+      o.headers = headers;
+      // 암호화한 푸시 본문은 바이트 배열 (Apps Script는 -128~127로 받는다).
+      o.payload = Array.isArray(opts.payload) ? toSignedBytes_(opts.payload) : opts.payload;
+      var res = UrlFetchApp.fetch(url, o);
       return { code: res.getResponseCode(), body: res.getContentText() };
     },
+    started: started, // push_log의 ingest_ms
     afterJobs: [],
     after: function (fn) { this.afterJobs.push(fn); }
   };
@@ -244,7 +251,7 @@ function buildCtx_() {
 
 /** 잠금을 푼 뒤의 일 (푸시 전송). 실패해도 이미 만든 응답은 그대로다. */
 function runAfterJobs_(ctx) {
-  (ctx.afterJobs || []).forEach(function (fn) {
+  (ctx.afterJobs || []).splice(0).forEach(function (fn) {
     try { fn(); } catch (e) { console.error('after job: ' + (e && e.stack ? e.stack : e)); }
   });
 }
@@ -415,6 +422,12 @@ function pollCoupangMail() {
   var last = Number(props.getProperty(COUPANG_MAIL_PROP_)) || (nowSec - COUPANG_MAIL_FIRST_SEC_);
   var q = COUPANG_MAIL_QUERY_ + ' after:' + (last - COUPANG_MAIL_OVERLAP_SEC_);
   var ctx = buildCtx_();
+  // 밤사이 묶음 (FR-I16, 0~6시): 6시가 지난 뒤 처음 도는 이 10분 트리거가 보낸다. 새 트리거를 걸지 않으려고 여기에 얹는다.
+  // 이미 보냈으면 runMorningPush_가 아무것도 안 한다. 아침 8시 트리거는 예비로 남는다.
+  if (pushMorningDue_(ctx)) {
+    safeRun_(function () { return runLocked_(ctx, function () { return runMorningPush_(ctx); }); });
+    runAfterJobs_(ctx);
+  }
   // 일요일 21:20부터: 이번 주 보고가 없으면 서버 규칙 보고를 쓴다 (FR-R21). 10분 트리거에 얹어 새 트리거가 필요 없다.
   weeklyReportFallbackWith_(ctx);
   // 구독 규칙이 생기기 전에 들어온 기록을 고친다 (FR-H12). 고칠 것이 없으면 읽기만 한다.
@@ -529,7 +542,7 @@ function pushEvening() {
   return runPushJob_(runEveningPush_);
 }
 
-/** 아침 8시: 밤사이 들어온 결제를 묶어서 한 번. */
+/** 아침 8시 (예비): 6시 뒤 10분 트리거가 이미 보냈으면 아무것도 안 한다. */
 function pushMorning() {
   return runPushJob_(runMorningPush_);
 }

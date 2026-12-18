@@ -3,7 +3,7 @@
 // 푸시: 서버는 내용 없는 푸시를 보낸다. 깨어나면 기본 문구로 바로 띄우고, push_note로 문구와 열 주소를 받아 채운다.
 // 파일을 고치면 VERSION을 올린다.
 
-const VERSION = 'v52';
+const VERSION = 'v53';
 const CACHE = 'iyu-gagyebu-' + VERSION;
 const FILES = [
   './', './index.html', './app.css', './manifest.webmanifest',
@@ -121,21 +121,47 @@ async function takeNoteUrl(id) {
   return v && typeof v.url === 'string' ? v.url : null;
 }
 
-function showNote(text, id) {
+function showNote(text, id, url) {
   // 잠금 화면에는 한 줄만 (가맹점과 금액은 숨김)
   return self.registration.showNotification(text, {
     icon: './icons/icon-192.png',
     tag: 'gb-' + id,
-    data: { id },
+    data: url ? { id, url } : { id },
   });
+}
+
+/** 서버가 암호화해 담아 보낸 내용 (브라우저가 풀어 준다). 형식이 다르면 null이고 예전처럼 되묻는다. */
+function pushData(e) {
+  try {
+    const d = e && e.data ? e.data.json() : null;
+    return d && d.v === 1 && typeof d.t === 'string' && d.t && typeof d.u === 'string' ? d : null;
+  } catch (err) { return null; }
+}
+
+const TX_KEY = (id) => './__gb_tx__/' + id;
+
+/** 결제 알림에 담긴 기록 사본을 둔다. 알림을 눌러 연 기록 화면이 서버를 다시 부르지 않게 (NFR-R01). 최근 20개. */
+async function putPushTx(tx) {
+  if (!tx || typeof tx.id !== 'string' || !/^[0-9A-Za-z_-]{1,40}$/.test(tx.id)) return;
+  const c = await caches.open(CONFIG_CACHE);
+  await c.put(TX_KEY(tx.id), new Response(JSON.stringify(tx)));
+  const keys = (await c.keys()).map((r) => r.url).filter((u) => u.includes('/__gb_tx__/')).sort();
+  await Promise.all(keys.slice(0, -20).map((u) => c.delete(u)));
 }
 
 // 문구를 받아 온 뒤 한 번만 띄운다 (12-17). iPhone은 띄운 알림을 닫거나 같은 tag로 바꿔 주지 않아서,
 // 기본 문구를 먼저 띄우고 바꾸면 알림이 두 건 남는다. 15초 안에 못 받으면 기본 문구로 띄운다.
 const NOTE_WAIT_MS = 15000;
 
-async function onPush() {
+async function onPush(e) {
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const d = pushData(e);
+  if (d) {
+    // 내용이 담겨 왔으면 되묻지 않고 바로 띄운다 (2026-12-18).
+    try { await putPushTx(d.tx); } catch (err) { /* 사본이 없으면 기록 화면이 서버에서 받는다 */ }
+    await showNote(d.t.slice(0, 80), id, safeUrl(d.u));
+    return;
+  }
   let timer;
   const note = await Promise.race([
     fetchNote(Date.now() + NOTE_WAIT_MS - 300).catch(() => null),
@@ -148,7 +174,7 @@ async function onPush() {
 }
 
 self.addEventListener('push', (e) => {
-  e.waitUntil(onPush().catch(() => null));
+  e.waitUntil(onPush(e).catch(() => null));
 });
 
 /** 누른 알림의 주소. 주소를 받아 오기 전에 눌렀으면 잠깐 기다린다. */

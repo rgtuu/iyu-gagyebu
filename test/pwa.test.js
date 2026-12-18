@@ -383,7 +383,7 @@ test('보고 화면 파일이 서비스 워커 버전과 함께 올라감', () =
   const fs = require('node:fs');
   const root = path.join(__dirname, '..', 'pwa');
   const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-  assert.match(sw, /const VERSION = 'v52';/);
+  assert.match(sw, /const VERSION = 'v53';/);
   const rep = fs.readFileSync(path.join(root, 'js', 'report.js'), 'utf8');
   assert.ok(rep.includes('export async function renderReport'), '분석 화면 (FR-R31)');
   assert.ok(sw.includes("'./js/report.js'"), '보고 화면 파일도 오프라인 저장');
@@ -436,6 +436,26 @@ test('알림을 눌러 남긴 주소: 1분 안의 안전한 주소만, 읽으면
   store.set('./__gb_open__', JSON.stringify({ url: 'https://evil.test/', at: now }));
   assert.equal(await takePendingOpen(now), null, '앱 밖 주소는 무시');
   delete globalThis.caches;
+});
+
+test('알림에 담겨 온 기록 사본: 같은 id일 때만 준다', async () => {
+  const store = new Map();
+  globalThis.window = globalThis.window || globalThis;
+  globalThis.caches = { open: async () => ({ async match(k) { return store.has(k) ? { json: async () => JSON.parse(store.get(k)) } : undefined; } }) };
+  const { readPushTx } = await load('push.js');
+  assert.equal(await readPushTx('AB12'), null);
+  store.set('./__gb_tx__/AB12', JSON.stringify({ id: 'AB12', kind: 'PAYMENT', amount: -4500 }));
+  assert.equal((await readPushTx('AB12')).amount, -4500);
+  store.set('./__gb_tx__/CD34', JSON.stringify({ id: 'XX', kind: 'PAYMENT' }));
+  assert.equal(await readPushTx('CD34'), null);
+  delete globalThis.caches;
+});
+
+test('기록 화면: 결제 알림으로 열면 서버(get)보다 알림 사본을 먼저 쓴다 (NFR-R01)', () => {
+  const src = require('node:fs').readFileSync(path.join(__dirname, '..', 'pwa', 'js', 'record.js'), 'utf8');
+  const body = src.slice(src.indexOf('export async function renderRecord'));
+  assert.ok(body.indexOf('readPushTx(route.id)') > 0);
+  assert.ok(body.indexOf('readPushTx(route.id)') < body.indexOf("call('get'"));
 });
 
 test('서버 호출: 15초까지 기다리고, 읽기만 한 번 더 부른다', async () => {
@@ -634,6 +654,7 @@ test('앱이 켜질 때 구독 다시 올리기: 허락받고 구독이 있으�
   globalThis.Notification = { permission: 'granted' };
   globalThis.location = { protocol: 'https:' };
   let sub = { endpoint: 'https://web.push.apple.com/abc' };
+  const keyed = { endpoint: 'https://web.push.apple.com/abc', toJSON: () => ({ endpoint: 'https://web.push.apple.com/abc', keys: { p256dh: 'P', auth: 'A' } }) };
   Object.defineProperty(globalThis, 'navigator', {
     configurable: true,
     value: { serviceWorker: { ready: Promise.resolve({ pushManager: { getSubscription: async () => sub } }) } },
@@ -648,8 +669,11 @@ test('앱이 켜질 때 구독 다시 올리기: 허락받고 구독이 있으�
     assert.deepEqual(sent.map((b) => [b.action, b.endpoint]), [['push_subscribe', 'https://web.push.apple.com/abc']]);
     assert.equal(await refreshPush(t0 + 60 * 60 * 1000), false, '12시간 안에는 다시 안 올림');
     assert.equal(sent.length, 1);
+    assert.equal(sent[0].keys, undefined, '키를 못 주는 브라우저면 키 없이');
+    sub = keyed;
     assert.equal(await refreshPush(t0 + 13 * 60 * 60 * 1000), true, '12시간이 지나면 다시 올림');
     assert.equal(sent.length, 2);
+    assert.deepEqual(sent[1].keys, { p256dh: 'P', auth: 'A' }, '암호화 키도 올린다 (v53)');
     sub = null;
     assert.equal(await refreshPush(t0 + 30 * 60 * 60 * 1000), false, '폰에 구독이 없으면 안 올림');
     globalThis.Notification.permission = 'default';

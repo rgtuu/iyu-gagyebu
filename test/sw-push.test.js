@@ -147,3 +147,31 @@ test('15초 안에 답이 없으면 끊고 다시 부르지 않고 기본 문구
   assert.equal(sw.shown.length, 1);
   assert.equal(sw.shown[0].text, '작성이 필요한 지출이 있습니다.');
 });
+
+test('내용이 담겨 온 푸시: 서버에 묻지 않고 바로 띄우고 기록 사본을 둔다 (2026-12-18)', async () => {
+  const sw = makeSw({ ok: true, note: { text: '되묻기 문구', url: '#/' } });
+  const data = { v: 1, id: 'N1', k: 'payment', t: '작성이 필요한 지출이 있습니다.', u: '#/r/AB12?push=1', tx: { id: 'AB12', kind: 'PAYMENT', amount: -4500 } };
+  await sw.fire('push', { data: { json: () => data } });
+  assert.equal(sw.calls.n, 0, '되묻지 않는다');
+  assert.equal(sw.shown.length, 1);
+  assert.equal(sw.shown[0].text, '작성이 필요한 지출이 있습니다.');
+  assert.equal(JSON.parse(sw.store.get('https://x.test/app/__gb_tx__/AB12')).amount, -4500);
+  await sw.fire('notificationclick', { notification: { close() {}, data: sw.shown[0].data } });
+  assert.deepEqual(sw.opened, ['https://x.test/app/#/r/AB12?push=1']);
+});
+
+test('내용이 깨졌거나 형식이 다르면 예전처럼 서버에 묻는다', async () => {
+  for (const ev of [{ data: { json: () => { throw new Error('bad'); } } }, { data: { json: () => ({ t: 'x' }) } }, { data: null }]) {
+    const sw = makeSw({ ok: true, note: { text: '밤사이 작성이 필요한 지출이 1건 있습니다.', url: '#/r/AB12?chain=1' } });
+    await sw.fire('push', ev);
+    assert.equal(sw.calls.n, 1);
+    assert.equal(sw.shown[0].text, '밤사이 작성이 필요한 지출이 1건 있습니다.');
+  }
+});
+
+test('담겨 온 열 주소가 앱 밖이면 첫 화면을 연다', async () => {
+  const sw = makeSw(null);
+  await sw.fire('push', { data: { json: () => ({ v: 1, t: '작성이 필요한 지출이 있습니다.', u: 'https://evil.test/' }) } });
+  await sw.fire('notificationclick', { notification: { close() {}, data: sw.shown[0].data } });
+  assert.deepEqual(sw.opened, ['https://x.test/app/#/']);
+});
