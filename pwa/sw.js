@@ -3,7 +3,7 @@
 // 푸시: 서버가 문구를 암호화해 담아 보내면 바로 띄우고, 내용이 없으면 push_note로 문구와 열 주소를 받아 띄운다.
 // 파일을 고치면 VERSION을 올린다.
 
-const VERSION = 'v55';
+const VERSION = 'v56';
 const CACHE = 'iyu-gagyebu-' + VERSION;
 const FILES = [
   './', './index.html', './app.css', './manifest.webmanifest',

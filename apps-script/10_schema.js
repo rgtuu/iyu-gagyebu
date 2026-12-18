@@ -36,7 +36,7 @@ var REASON_MAX_ = 200;
 var MEMO_MAX_ = 200;
 
 // is_discretionary: true = 줄일 수 있는 지출. null = 아직 정하지 않음.
-// 카테고리 8개 (사용자 결정 2026-12-15)에 자기계발을 더해 9개 (2026-12-17). 새 시트는 이것으로 시작한다.
+// 카테고리 8개 (사용자 결정 2026-12-15)에 자기계발 (2026-12-17)과 의료 (2026-12-18)를 더해 10개. 새 시트는 이것으로 시작한다.
 var CATEGORY_SEED_ = [
   { id: 'food', name: '식비', is_discretionary: true },
   { id: 'cafe', name: '카페', is_discretionary: true },
@@ -46,6 +46,7 @@ var CATEGORY_SEED_ = [
   { id: 'living', name: '생활', is_discretionary: false },
   { id: 'sub', name: '구독', is_discretionary: false },
   { id: 'self', name: '자기계발', is_discretionary: false }, // FR-R43 (2026-12-17): 책, 문제집, 강의, 시험비
+  { id: 'medical', name: '의료', is_discretionary: false }, // FR-R44 (2026-12-18): 병원, 의원, 치과, 한의원, 약국
   { id: 'other', name: '기타', is_discretionary: null }
 ];
 
@@ -60,7 +61,7 @@ var LEGACY_CATEGORIES_ = [
   { id: 'shopping', name: '쇼핑', to: 'shop' },
   { id: 'subscription', name: '구독 통신', to: 'sub' },
   { id: 'leisure', name: '문화 여가', to: 'other' },
-  { id: 'health', name: '건강 의료', to: 'living' },
+  { id: 'health', name: '건강 의료', to: 'medical' }, // 의료가 생긴 뒤로 (FR-R44)
   { id: 'gift', name: '경조사 선물', to: 'other' },
   { id: 'etc', name: '기타', to: 'other' }
 ];

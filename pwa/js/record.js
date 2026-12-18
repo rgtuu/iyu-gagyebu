@@ -183,9 +183,9 @@ export function recordForm(tx, route) {
     if (quickFits) form.append(quickRow(reasonInput));
   }
 
-  // 입금: 「정산」 켜고 끄기 (12-15 결정).
-  // 목록에는 정산 표시가 없다. 이유는 보고 때 단서.
-  if (!isNew && t.kind === 'DEPOSIT' && has('settle')) {
+  // 입금: 「정산」 켜고 끄기 (12-15 결정). 입금 목록에는 정산 표시가 없다.
+  // 결제: 같은 버튼 (FR-R45, 2026-12-18). 정산된 결제는 합계에서 빠지고 목록에 「정산됨」. 서버가 settle_pay를 알 때만.
+  if (!isNew && ((t.kind === 'DEPOSIT' && has('settle')) || (t.kind === 'PAYMENT' && has('settle_pay')))) {
     const on = isSettled(t);
     form.append(h('button', {
       type: 'button', class: 'btn settle' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false',

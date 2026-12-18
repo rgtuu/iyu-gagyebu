@@ -160,7 +160,7 @@ var REASON_MAX_ = 200;
 var MEMO_MAX_ = 200;
 
 // is_discretionary: true = 줄일 수 있는 지출. null = 아직 정하지 않음.
-// 카테고리 8개 (사용자 결정 2026-12-15)에 자기계발을 더해 9개 (2026-12-17). 새 시트는 이것으로 시작한다.
+// 카테고리 8개 (사용자 결정 2026-12-15)에 자기계발 (2026-12-17)과 의료 (2026-12-18)를 더해 10개. 새 시트는 이것으로 시작한다.
 var CATEGORY_SEED_ = [
   { id: 'food', name: '식비', is_discretionary: true },
   { id: 'cafe', name: '카페', is_discretionary: true },
@@ -170,6 +170,7 @@ var CATEGORY_SEED_ = [
   { id: 'living', name: '생활', is_discretionary: false },
   { id: 'sub', name: '구독', is_discretionary: false },
   { id: 'self', name: '자기계발', is_discretionary: false }, // FR-R43 (2026-12-17): 책, 문제집, 강의, 시험비
+  { id: 'medical', name: '의료', is_discretionary: false }, // FR-R44 (2026-12-18): 병원, 의원, 치과, 한의원, 약국
   { id: 'other', name: '기타', is_discretionary: null }
 ];
 
@@ -184,7 +185,7 @@ var LEGACY_CATEGORIES_ = [
   { id: 'shopping', name: '쇼핑', to: 'shop' },
   { id: 'subscription', name: '구독 통신', to: 'sub' },
   { id: 'leisure', name: '문화 여가', to: 'other' },
-  { id: 'health', name: '건강 의료', to: 'living' },
+  { id: 'health', name: '건강 의료', to: 'medical' }, // 의료가 생긴 뒤로 (FR-R44)
   { id: 'gift', name: '경조사 선물', to: 'other' },
   { id: 'etc', name: '기타', to: 'other' }
 ];
@@ -959,6 +960,7 @@ function ingestReply_(tx, extra) {
  */
 function statusFor_(tx) {
   if (tx.reason && String(tx.reason).trim() !== '') return 'DONE';
+  if (isSettledSpend_(tx)) return 'DONE'; // 정산된 지출은 이유를 묻지 않는다 (FR-R45)
   if (tx.kind === 'TOPUP' || tx.kind === 'DEPOSIT' || tx.kind === 'TRANSFER') return 'DONE';
   if (tx.source === 'COUPANG') return 'DONE';
   if (subscriptionFor_(tx)) return 'DONE';
@@ -976,7 +978,7 @@ function checkEditableFields_(req, ctx) {
   if (req.merchant !== undefined && (typeof req.merchant !== 'string' || req.merchant.length > MERCHANT_MAX_)) return 'bad_merchant';
   if (req.reason !== undefined && (typeof req.reason !== 'string' || req.reason.length > REASON_MAX_)) return 'bad_reason';
   if (req.memo !== undefined && (typeof req.memo !== 'string' || req.memo.length > MEMO_MAX_)) return 'bad_memo';
-  // 「정산」은 입금 기록에만 쓰는 표시다 (사용자가 누른 정산). 종류는 actionCreate_와 actionUpdate_가 본다.
+  // 「정산」은 입금과 결제에만 쓰는 표시다 (사용자가 누른 정산, FR-R17, FR-R45). 종류는 actionCreate_와 actionUpdate_가 본다.
   if (req.category_id !== undefined && req.category_id !== '' && req.category_id !== SETTLE_) {
     if (typeof req.category_id !== 'string') return 'bad_category';
     var exists = ensureCategorySet_(ctx.repo).some(function (c) { return c.id === req.category_id; });
@@ -1006,7 +1008,7 @@ function actionCreate_(req, ctx) {
   if (err) return fail_(err);
 
   var kind = req.kind || 'PAYMENT';
-  if (req.category_id === SETTLE_ && kind !== 'DEPOSIT') return fail_('bad_category');
+  if (req.category_id === SETTLE_ && !settleKind_(kind)) return fail_('bad_category');
   var amount = signedAmount_(kind, req.amount);
   if (amount === null) return fail_('bad_amount');
   var occurredMs = req.occurred_at !== undefined ? parseIsoMs_(req.occurred_at) : now;
@@ -1053,9 +1055,9 @@ function actionUpdate_(req, ctx) {
   var oldKind = tx.kind;
   if (req.kind !== undefined) tx.kind = req.kind;
   var nextCat = req.category_id !== undefined ? req.category_id : tx.category_id;
-  if (nextCat === SETTLE_ && tx.kind !== 'DEPOSIT') {
+  if (nextCat === SETTLE_ && !settleKind_(tx.kind)) {
     if (req.category_id === SETTLE_) return fail_('bad_category');
-    tx.category_id = ''; // 입금이 아니게 되면 정산 표시를 지운다
+    tx.category_id = ''; // 입금이나 결제가 아니게 되면 정산 표시를 지운다
   }
   // 내 계좌 이동: 되돌릴 때 쓰려고 이전 종류를 적어 두고, 되돌리면 지운다.
   if (tx.kind === 'TRANSFER' && oldKind !== 'TRANSFER' && !tx.related_id) tx.related_id = 'kind:' + oldKind;
@@ -1120,7 +1122,7 @@ function listCore_(all, ctx) {
     hints: inputHints_(all),
     // 새 앱이 이 서버가 주간 보고, 정산, 내 계좌 이동을 아는지 알아보는 표시. 예전 서버는 이 키가 없다.
     // month, search: 홈 달력과 분석 화면, 검색 (2026-12-17).
-    features: ['report', 'settle', 'transfer', 'report_settings', 'month', 'search'].concat(ctx.vapid ? ['push'] : []),
+    features: ['report', 'settle', 'settle_pay', 'transfer', 'report_settings', 'month', 'search'].concat(ctx.vapid ? ['push'] : []),
     report_settings: readReportSettings_(ctx.repo) // 담뱃값, 내 이름 (FR-R30)
   };
   // 빠른 버튼 목록을 같이 보낸다 (앱을 열 때 요청을 더 하지 않으려고). 못 읽으면 키를 빼서 앱이 가진 사본을 쓰게 한다.
@@ -1135,17 +1137,30 @@ function actionGet_(req, ctx) {
   return { ok: true, transaction: tx };
 }
 
-/** 소비로 세는 것: PAYMENT와 REFUND(음수로 상계). TOPUP, DEPOSIT, TRANSFER는 뺀다. */
+/**
+ * 소비로 세는 것: PAYMENT와 REFUND(음수로 상계). TOPUP, DEPOSIT, TRANSFER는 뺀다.
+ * 정산된 결제(카테고리 칸 「정산」)도 뺀다 (FR-R45). 홈, 달력, 막대, 검색, 주간 숫자가 모두 이것을 쓴다.
+ */
 function isSpend_(t) {
-  return !t.deleted && (t.kind === 'PAYMENT' || t.kind === 'REFUND');
+  return !t.deleted && (t.kind === 'PAYMENT' || t.kind === 'REFUND') && !isSettledSpend_(t);
+}
+
+/** 정산된 지출: 사용자가 「정산」을 누른 결제 (FR-R45). */
+function isSettledSpend_(t) {
+  return !t.deleted && t.kind === 'PAYMENT' && t.category_id === SETTLE_;
+}
+
+/** 「정산」을 쓸 수 있는 종류. */
+function settleKind_(kind) {
+  return kind === 'DEPOSIT' || kind === 'PAYMENT';
 }
 
 /**
- * 오늘, 이번 주, 이번 달 합계 = 소비 - 정산 (0 아래로는 내려가지 않음).
- * 오늘과 이번 주는 사용자가 누른 정산만 빼고, 이번 달은 Claude가 보고에서 찾은 정산(claudeIds)도 뺀다.
+ * 오늘, 이번 주, 이번 달 합계 = 소비 (isSpend_, 정산된 결제는 처음부터 빠짐).
+ * 2026-12-18부터 정산 입금을 빼지 않는다 (FR-R45). 결제와 입금을 둘 다 정산으로 표시하면 두 번 빠지기 때문이다.
+ * claudeIds는 예전 호출과 맞추려고 받기만 한다.
  */
 function spendSummary_(txs, nowMs, claudeIds) {
-  claudeIds = claudeIds || {};
   var p = kstParts_(nowMs);
   var dayStart = Date.UTC(p.y, p.mo - 1, p.d) - KST_OFFSET_MS_;
   var dow = new Date(dayStart + KST_OFFSET_MS_).getUTCDay(); // 0 = 일요일
@@ -1161,15 +1176,9 @@ function spendSummary_(txs, nowMs, claudeIds) {
       if (at >= dayStart) sum.today += amount;
       if (at >= weekStart) sum.week += amount;
       if (at >= monthStart) sum.month += amount;
-    } else if (isUserSettled_(t)) {
-      if (at >= dayStart) sum.today -= amount;
-      if (at >= weekStart) sum.week -= amount;
-      if (at >= monthStart) sum.month -= amount;
-    } else if (t.kind === 'DEPOSIT' && claudeIds[t.id]) {
-      if (at >= monthStart) sum.month -= amount;
     }
   });
-  // 정산이 그날 쓴 돈보다 크면 음수가 되므로 0에서 멈춘다.
+  // 환불이 그날 쓴 돈보다 크면 음수가 되므로 0에서 멈춘다.
   sum.today = Math.max(0, sum.today);
   sum.week = Math.max(0, sum.week);
   sum.month = Math.max(0, sum.month);
@@ -1274,7 +1283,7 @@ function actionQuickSet_(req, ctx) {
 /**
  * 홈과 분석 화면의 한 달 읽기, 그리고 검색 (2026-12-17, FR-L16, FR-L17, FR-R31~R35).
  *
- * 합계 기준은 홈 합계와 같다: 소비 = 결제와 환불 (isSpend_), 이번 달 합계 = 소비 - 정산 (0 아래로 안 내려감).
+ * 합계 기준은 홈 합계와 같다: 소비 = 정산되지 않은 결제와 환불 (isSpend_), 이번 달 합계 = 소비 (0 아래로 안 내려감, FR-R45).
  * 날짜 칸의 금액은 그날 소비와 들어온 돈이다 (정산은 날짜 칸에서 빼지 않고 위 합계에서만 뺀다).
  * 카테고리가 빈 결제는 서버 규칙(ruleCategory_)으로 정한 카테고리로 센다. 화면 계산만이고 기록은 고치지 않는다.
  */
@@ -1345,7 +1354,11 @@ function attachCategory_(t, o, env) {
   return parts;
 }
 
-/** [fromMs, toMs) 의 소비, 정산, 들어온 돈. total = max(0, 소비 - 정산). */
+/**
+ * [fromMs, toMs) 의 소비, 정산된 지출, 들어온 돈. total = max(0, 소비).
+ * 소비(isSpend_)에는 정산된 결제가 없다. settled는 정산된 결제의 합으로 보여 주기만 한다 (FR-R45).
+ * 정산으로 표시한 입금은 들어온 돈에서 빠진다.
+ */
 function rangeTotals_(all, fromMs, toMs, env) {
   var r = { spend: 0, settled: 0, income: 0, total: 0 };
   all.forEach(function (t) {
@@ -1353,12 +1366,10 @@ function rangeTotals_(all, fromMs, toMs, env) {
     if (isNaN(at) || at < fromMs || at >= toMs) return;
     var amount = Number(t.amount) || 0;
     if (isSpend_(t)) r.spend += amount;
-    else if (t.kind === 'DEPOSIT') {
-      if (isUserSettled_(t) || env.claudeIds[t.id]) r.settled += amount;
-      else r.income += amount;
-    }
+    else if (isSettledSpend_(t)) r.settled += amount;
+    else if (t.kind === 'DEPOSIT' && !isUserSettled_(t) && !env.claudeIds[t.id]) r.income += amount;
   });
-  r.total = Math.max(0, r.spend - r.settled);
+  r.total = Math.max(0, r.spend);
   return r;
 }
 
@@ -1370,7 +1381,7 @@ function bigSpendMin_(all, nowMs) {
   var from = nowMs - MONTH_BIG_DAYS_ * DAY_MS_;
   var amounts = all.filter(function (t) {
     var at = Date.parse(t.occurred_at);
-    return t.kind === 'PAYMENT' && at >= from && at < nowMs;
+    return t.kind === 'PAYMENT' && isSpend_(t) && at >= from && at < nowMs;
   }).map(function (t) { return Number(t.amount) || 0; });
   return Math.max(MONTH_BIG_MIN_, MONTH_BIG_TIMES_ * median_(amounts));
 }
@@ -1621,7 +1632,10 @@ function rememberMerchant_(repo, merchant, categoryId, nowMs) {
   repo.putSetting({ key: 'merchant_cat', value: JSON.stringify(pairs), updated_at: kstIso_(nowMs, true) });
 }
 
-/** 새로 들어오는 소비 기록에 기억한 카테고리를 붙인다. 읽지 못해도 기록은 그대로 만든다. */
+/**
+ * 새로 들어오는 소비 기록에 기억한 카테고리를 붙인다. 읽지 못해도 기록은 그대로 만든다.
+ * 기억이 없고 가게 이름에 의료 낱말이 있으면 의료 (FR-R44). 이유는 들어올 때 비어 있어 가게 이름만 본다.
+ */
 function applyMerchantMemory_(repo, tx) {
   if (tx.category_id || !tx.merchant || (tx.kind !== 'PAYMENT' && tx.kind !== 'REFUND') || tx.source === 'COUPANG') return;
   try {
@@ -1630,6 +1644,12 @@ function applyMerchantMemory_(repo, tx) {
   } catch (e) {
     console.error('merchant memory: ' + e);
   }
+  if (!tx.category_id && isMedicalMerchant_(tx.merchant)) tx.category_id = 'medical';
+}
+
+function isMedicalMerchant_(merchant) {
+  var m = String(merchant || '').replace(/\s+/g, '');
+  return MEDICAL_WORDS_.some(function (w) { return m.indexOf(w) >= 0; });
 }
 
 // ---- 주 계산 ----
@@ -1714,8 +1734,9 @@ function claudeSettledIds_(reports) {
 
 /**
  * 한 주의 숫자. all은 지우지 않은 기록 전체.
- * spend: 결제와 환불(음수) 합. settled_user / settled_claude: 정산 입금 합.
- * total = spend - settled_user - settled_claude (0 아래로는 내려가지 않음). income: 들어온 돈 (입금 전부).
+ * spend: 정산되지 않은 결제와 환불(음수) 합 (isSpend_와 같음). settled_user: 정산된 결제 합 (FR-R45).
+ * settled_claude: Claude가 찾은 정산 입금 합 (보여 주기만). total = spend (0 아래로는 내려가지 않음).
+ * income: 들어온 돈 (정산으로 표시한 입금과 Claude 정산 입금은 뺌). 2026-12-18 전에는 정산 입금을 total에서 뺐다.
  */
 function computeWeek_(all, startMs, env) {
   var endMs = startMs + 7 * DAY_MS_;
@@ -1725,7 +1746,9 @@ function computeWeek_(all, startMs, env) {
     var at = Date.parse(t.occurred_at);
     if (t.deleted || isNaN(at) || at < startMs || at >= endMs) return;
     var amount = Number(t.amount) || 0;
-    if (t.kind === 'PAYMENT' || t.kind === 'REFUND') {
+    if (isSettledSpend_(t)) {
+      w.settled_user += amount; // 정산된 지출 (FR-R45). 합계에서는 처음부터 빠진다.
+    } else if (t.kind === 'PAYMENT' || t.kind === 'REFUND') {
       w.spend += amount;
       w.count += 1;
       // 담배 섞인 결제는 담배와 나머지로 나눠 센다 (FR-R25).
@@ -1733,13 +1756,14 @@ function computeWeek_(all, startMs, env) {
         byCat[p.cat] = (byCat[p.cat] || 0) + p.amount;
       });
     } else if (t.kind === 'DEPOSIT') {
-      w.income += amount;
-      if (isUserSettled_(t)) w.settled_user += amount;
-      else if (env.claudeIds[t.id]) w.settled_claude += amount;
+      // 정산으로 표시한 입금은 들어온 돈에서 빠지고 합계에서도 빼지 않는다 (FR-R45, 2026-12-18).
+      if (isUserSettled_(t)) return;
+      if (env.claudeIds[t.id]) w.settled_claude += amount;
+      else w.income += amount;
     }
   });
-  w.settled = w.settled_user + w.settled_claude;
-  w.total = Math.max(0, w.spend - w.settled);
+  w.settled = w.settled_user;
+  w.total = Math.max(0, w.spend);
   w.by_category = env.cats.map(function (c) { return { id: c.id, name: c.name, amount: byCat[c.id] || 0 }; })
     .concat(byCat[NONE_CAT_] ? [{ id: NONE_CAT_, name: '미분류', amount: byCat[NONE_CAT_] }] : [])
     .sort(function (a, b) { return b.amount - a.amount; });
@@ -2035,7 +2059,7 @@ function actionReportGet_(req, ctx) {
   }).sort(byOccurredDesc_);
   detail.transactions = weekTxs.map(function (t) {
     var extra = {};
-    if (t.kind === 'PAYMENT' || t.kind === 'REFUND') {
+    if (isSpend_(t)) {
       extra.cat = weekCategory_(t, env);
       var parts = categoryParts_(t, extra.cat, env);
       if (parts.length > 1) extra.split = parts; // FR-R25: 막대 목록에 나눈 금액으로 각각 나온다
@@ -2198,12 +2222,18 @@ function actionReportSettingsSet_(req, ctx) {
 var RULE_START_MIN_ = 21 * 60 + 20; // 일요일 21:20 (한국 시각)
 var RULE_CHECK_LIST_MAX_ = 8;
 
+// 의료 가게 낱말 (FR-R44, 2026-12-18). 들어올 때 가게 이름에도 쓴다 (applyMerchantMemory_).
+// 한방은 「한방삼계탕」 같은 식당 이름에도 흔해서 넣지 않는다.
+var MEDICAL_WORDS_ = ['병원', '의원', '치과', '한의원', '약국', '의료원', '보건소', '내과', '외과', '소아과', '산부인과',
+  '이비인후과', '피부과', '안과', '정형외과', '신경과', '정신건강의학과', '비뇨기과', '재활의학과'];
+
 // 낱말 규칙. 가게 이름은 은행 문자에서 잘려 오므로 앞부분이나 일부로 맞춘다. 순서대로 처음 맞는 것.
 var SELF_WORDS_ = ['책', '문제집', '모의고사', '교재', '강의', '인강', '토익', '자격증', '수험서', '기출', '교보문고', '영풍문고', '알라딘', '예스24',
   // 취업, 어학 시험 (2026-12-17). 실전, 해설, 한국사처럼 다른 데도 흔한 낱말은 넣지 않는다.
   'HMAT', 'GSAT', 'SKCT', 'NCS', '인적성', '적성검사', '수험', '토플', '텝스', '오픽', 'OPIC', '한국사능력'];
 var RULE_WORDS_ = [
   { cat: 'tobacco', words: ['담배', '전자담배', '아이코스', '릴하이브리드'] },
+  { cat: 'medical', words: MEDICAL_WORDS_ }, // FR-R44: 생활보다 먼저
   { cat: 'self', words: SELF_WORDS_ }, // FR-R43
   { cat: 'cafe', words: ['카페', '커피', '스타벅스', '메가엠지씨', '메가커피', '이디야', '투썸', '빽다방', '컴포즈', '할리스',
     '폴바셋', '공차', '라떼', '아메리카노', '블루보틀', '더벤티', '매머드'] },
@@ -2211,7 +2241,7 @@ var RULE_WORDS_ = [
   { cat: 'food', words: ['식당', '김밥', '국밥', '분식', '버거', '맥도날드', '롯데리아', '맘스터치', '서브웨이', '치킨',
     '피자', '배달의민족', '우아한형제들', '요기요', '쿠팡이츠', '점심', '저녁', '아침', '식사', '밥', '떡볶이', '짜장', '도시락', '라면', '샌드위치', '빵', '과자'] },
   { cat: 'sub', words: ['넷플릭스', '유튜브', '멜론', '디즈니', '티빙', '왓챠', '스포티파이', '구독'] },
-  { cat: 'living', words: ['다이소', '이마트', '홈플러스', '롯데마트', '마트', '약국', '병원', '의원', '택시', '버스', '지하철',
+  { cat: 'living', words: ['다이소', '이마트', '홈플러스', '롯데마트', '마트', '택시', '버스', '지하철',
     '교통', '주유', '관리비', '통신', '세탁'] },
   { cat: 'shop', words: ['쿠팡', '무신사', '올리브영', '지그재그', '에이블리', '29cm', '네이버페이'] }
 ];

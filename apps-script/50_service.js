@@ -239,6 +239,7 @@ function ingestReply_(tx, extra) {
  */
 function statusFor_(tx) {
   if (tx.reason && String(tx.reason).trim() !== '') return 'DONE';
+  if (isSettledSpend_(tx)) return 'DONE'; // 정산된 지출은 이유를 묻지 않는다 (FR-R45)
   if (tx.kind === 'TOPUP' || tx.kind === 'DEPOSIT' || tx.kind === 'TRANSFER') return 'DONE';
   if (tx.source === 'COUPANG') return 'DONE';
   if (subscriptionFor_(tx)) return 'DONE';
@@ -256,7 +257,7 @@ function checkEditableFields_(req, ctx) {
   if (req.merchant !== undefined && (typeof req.merchant !== 'string' || req.merchant.length > MERCHANT_MAX_)) return 'bad_merchant';
   if (req.reason !== undefined && (typeof req.reason !== 'string' || req.reason.length > REASON_MAX_)) return 'bad_reason';
   if (req.memo !== undefined && (typeof req.memo !== 'string' || req.memo.length > MEMO_MAX_)) return 'bad_memo';
-  // 「정산」은 입금 기록에만 쓰는 표시다 (사용자가 누른 정산). 종류는 actionCreate_와 actionUpdate_가 본다.
+  // 「정산」은 입금과 결제에만 쓰는 표시다 (사용자가 누른 정산, FR-R17, FR-R45). 종류는 actionCreate_와 actionUpdate_가 본다.
   if (req.category_id !== undefined && req.category_id !== '' && req.category_id !== SETTLE_) {
     if (typeof req.category_id !== 'string') return 'bad_category';
     var exists = ensureCategorySet_(ctx.repo).some(function (c) { return c.id === req.category_id; });
@@ -286,7 +287,7 @@ function actionCreate_(req, ctx) {
   if (err) return fail_(err);
 
   var kind = req.kind || 'PAYMENT';
-  if (req.category_id === SETTLE_ && kind !== 'DEPOSIT') return fail_('bad_category');
+  if (req.category_id === SETTLE_ && !settleKind_(kind)) return fail_('bad_category');
   var amount = signedAmount_(kind, req.amount);
   if (amount === null) return fail_('bad_amount');
   var occurredMs = req.occurred_at !== undefined ? parseIsoMs_(req.occurred_at) : now;
@@ -333,9 +334,9 @@ function actionUpdate_(req, ctx) {
   var oldKind = tx.kind;
   if (req.kind !== undefined) tx.kind = req.kind;
   var nextCat = req.category_id !== undefined ? req.category_id : tx.category_id;
-  if (nextCat === SETTLE_ && tx.kind !== 'DEPOSIT') {
+  if (nextCat === SETTLE_ && !settleKind_(tx.kind)) {
     if (req.category_id === SETTLE_) return fail_('bad_category');
-    tx.category_id = ''; // 입금이 아니게 되면 정산 표시를 지운다
+    tx.category_id = ''; // 입금이나 결제가 아니게 되면 정산 표시를 지운다
   }
   // 내 계좌 이동: 되돌릴 때 쓰려고 이전 종류를 적어 두고, 되돌리면 지운다.
   if (tx.kind === 'TRANSFER' && oldKind !== 'TRANSFER' && !tx.related_id) tx.related_id = 'kind:' + oldKind;
@@ -400,7 +401,7 @@ function listCore_(all, ctx) {
     hints: inputHints_(all),
     // 새 앱이 이 서버가 주간 보고, 정산, 내 계좌 이동을 아는지 알아보는 표시. 예전 서버는 이 키가 없다.
     // month, search: 홈 달력과 분석 화면, 검색 (2026-12-17).
-    features: ['report', 'settle', 'transfer', 'report_settings', 'month', 'search'].concat(ctx.vapid ? ['push'] : []),
+    features: ['report', 'settle', 'settle_pay', 'transfer', 'report_settings', 'month', 'search'].concat(ctx.vapid ? ['push'] : []),
     report_settings: readReportSettings_(ctx.repo) // 담뱃값, 내 이름 (FR-R30)
   };
   // 빠른 버튼 목록을 같이 보낸다 (앱을 열 때 요청을 더 하지 않으려고). 못 읽으면 키를 빼서 앱이 가진 사본을 쓰게 한다.
@@ -415,17 +416,30 @@ function actionGet_(req, ctx) {
   return { ok: true, transaction: tx };
 }
 
-/** 소비로 세는 것: PAYMENT와 REFUND(음수로 상계). TOPUP, DEPOSIT, TRANSFER는 뺀다. */
+/**
+ * 소비로 세는 것: PAYMENT와 REFUND(음수로 상계). TOPUP, DEPOSIT, TRANSFER는 뺀다.
+ * 정산된 결제(카테고리 칸 「정산」)도 뺀다 (FR-R45). 홈, 달력, 막대, 검색, 주간 숫자가 모두 이것을 쓴다.
+ */
 function isSpend_(t) {
-  return !t.deleted && (t.kind === 'PAYMENT' || t.kind === 'REFUND');
+  return !t.deleted && (t.kind === 'PAYMENT' || t.kind === 'REFUND') && !isSettledSpend_(t);
+}
+
+/** 정산된 지출: 사용자가 「정산」을 누른 결제 (FR-R45). */
+function isSettledSpend_(t) {
+  return !t.deleted && t.kind === 'PAYMENT' && t.category_id === SETTLE_;
+}
+
+/** 「정산」을 쓸 수 있는 종류. */
+function settleKind_(kind) {
+  return kind === 'DEPOSIT' || kind === 'PAYMENT';
 }
 
 /**
- * 오늘, 이번 주, 이번 달 합계 = 소비 - 정산 (0 아래로는 내려가지 않음).
- * 오늘과 이번 주는 사용자가 누른 정산만 빼고, 이번 달은 Claude가 보고에서 찾은 정산(claudeIds)도 뺀다.
+ * 오늘, 이번 주, 이번 달 합계 = 소비 (isSpend_, 정산된 결제는 처음부터 빠짐).
+ * 2026-12-18부터 정산 입금을 빼지 않는다 (FR-R45). 결제와 입금을 둘 다 정산으로 표시하면 두 번 빠지기 때문이다.
+ * claudeIds는 예전 호출과 맞추려고 받기만 한다.
  */
 function spendSummary_(txs, nowMs, claudeIds) {
-  claudeIds = claudeIds || {};
   var p = kstParts_(nowMs);
   var dayStart = Date.UTC(p.y, p.mo - 1, p.d) - KST_OFFSET_MS_;
   var dow = new Date(dayStart + KST_OFFSET_MS_).getUTCDay(); // 0 = 일요일
@@ -441,15 +455,9 @@ function spendSummary_(txs, nowMs, claudeIds) {
       if (at >= dayStart) sum.today += amount;
       if (at >= weekStart) sum.week += amount;
       if (at >= monthStart) sum.month += amount;
-    } else if (isUserSettled_(t)) {
-      if (at >= dayStart) sum.today -= amount;
-      if (at >= weekStart) sum.week -= amount;
-      if (at >= monthStart) sum.month -= amount;
-    } else if (t.kind === 'DEPOSIT' && claudeIds[t.id]) {
-      if (at >= monthStart) sum.month -= amount;
     }
   });
-  // 정산이 그날 쓴 돈보다 크면 음수가 되므로 0에서 멈춘다.
+  // 환불이 그날 쓴 돈보다 크면 음수가 되므로 0에서 멈춘다.
   sum.today = Math.max(0, sum.today);
   sum.week = Math.max(0, sum.week);
   sum.month = Math.max(0, sum.month);

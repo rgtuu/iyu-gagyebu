@@ -128,7 +128,10 @@ function rememberMerchant_(repo, merchant, categoryId, nowMs) {
   repo.putSetting({ key: 'merchant_cat', value: JSON.stringify(pairs), updated_at: kstIso_(nowMs, true) });
 }
 
-/** 새로 들어오는 소비 기록에 기억한 카테고리를 붙인다. 읽지 못해도 기록은 그대로 만든다. */
+/**
+ * 새로 들어오는 소비 기록에 기억한 카테고리를 붙인다. 읽지 못해도 기록은 그대로 만든다.
+ * 기억이 없고 가게 이름에 의료 낱말이 있으면 의료 (FR-R44). 이유는 들어올 때 비어 있어 가게 이름만 본다.
+ */
 function applyMerchantMemory_(repo, tx) {
   if (tx.category_id || !tx.merchant || (tx.kind !== 'PAYMENT' && tx.kind !== 'REFUND') || tx.source === 'COUPANG') return;
   try {
@@ -137,6 +140,12 @@ function applyMerchantMemory_(repo, tx) {
   } catch (e) {
     console.error('merchant memory: ' + e);
   }
+  if (!tx.category_id && isMedicalMerchant_(tx.merchant)) tx.category_id = 'medical';
+}
+
+function isMedicalMerchant_(merchant) {
+  var m = String(merchant || '').replace(/\s+/g, '');
+  return MEDICAL_WORDS_.some(function (w) { return m.indexOf(w) >= 0; });
 }
 
 // ---- 주 계산 ----
@@ -221,8 +230,9 @@ function claudeSettledIds_(reports) {
 
 /**
  * 한 주의 숫자. all은 지우지 않은 기록 전체.
- * spend: 결제와 환불(음수) 합. settled_user / settled_claude: 정산 입금 합.
- * total = spend - settled_user - settled_claude (0 아래로는 내려가지 않음). income: 들어온 돈 (입금 전부).
+ * spend: 정산되지 않은 결제와 환불(음수) 합 (isSpend_와 같음). settled_user: 정산된 결제 합 (FR-R45).
+ * settled_claude: Claude가 찾은 정산 입금 합 (보여 주기만). total = spend (0 아래로는 내려가지 않음).
+ * income: 들어온 돈 (정산으로 표시한 입금과 Claude 정산 입금은 뺌). 2026-12-18 전에는 정산 입금을 total에서 뺐다.
  */
 function computeWeek_(all, startMs, env) {
   var endMs = startMs + 7 * DAY_MS_;
@@ -232,7 +242,9 @@ function computeWeek_(all, startMs, env) {
     var at = Date.parse(t.occurred_at);
     if (t.deleted || isNaN(at) || at < startMs || at >= endMs) return;
     var amount = Number(t.amount) || 0;
-    if (t.kind === 'PAYMENT' || t.kind === 'REFUND') {
+    if (isSettledSpend_(t)) {
+      w.settled_user += amount; // 정산된 지출 (FR-R45). 합계에서는 처음부터 빠진다.
+    } else if (t.kind === 'PAYMENT' || t.kind === 'REFUND') {
       w.spend += amount;
       w.count += 1;
       // 담배 섞인 결제는 담배와 나머지로 나눠 센다 (FR-R25).
@@ -240,13 +252,14 @@ function computeWeek_(all, startMs, env) {
         byCat[p.cat] = (byCat[p.cat] || 0) + p.amount;
       });
     } else if (t.kind === 'DEPOSIT') {
-      w.income += amount;
-      if (isUserSettled_(t)) w.settled_user += amount;
-      else if (env.claudeIds[t.id]) w.settled_claude += amount;
+      // 정산으로 표시한 입금은 들어온 돈에서 빠지고 합계에서도 빼지 않는다 (FR-R45, 2026-12-18).
+      if (isUserSettled_(t)) return;
+      if (env.claudeIds[t.id]) w.settled_claude += amount;
+      else w.income += amount;
     }
   });
-  w.settled = w.settled_user + w.settled_claude;
-  w.total = Math.max(0, w.spend - w.settled);
+  w.settled = w.settled_user;
+  w.total = Math.max(0, w.spend);
   w.by_category = env.cats.map(function (c) { return { id: c.id, name: c.name, amount: byCat[c.id] || 0 }; })
     .concat(byCat[NONE_CAT_] ? [{ id: NONE_CAT_, name: '미분류', amount: byCat[NONE_CAT_] }] : [])
     .sort(function (a, b) { return b.amount - a.amount; });
@@ -542,7 +555,7 @@ function actionReportGet_(req, ctx) {
   }).sort(byOccurredDesc_);
   detail.transactions = weekTxs.map(function (t) {
     var extra = {};
-    if (t.kind === 'PAYMENT' || t.kind === 'REFUND') {
+    if (isSpend_(t)) {
       extra.cat = weekCategory_(t, env);
       var parts = categoryParts_(t, extra.cat, env);
       if (parts.length > 1) extra.split = parts; // FR-R25: 막대 목록에 나눈 금액으로 각각 나온다

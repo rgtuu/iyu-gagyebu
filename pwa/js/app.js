@@ -4,7 +4,7 @@
 import { won, timeLabel, isoKst, memoText, shortWon, monthOf, shiftMonth, monthWeeks, dayLabel, agoLabel } from './format.js';
 import {
   SOURCE_LABEL, quickIcon, normalizeQuick, sameQuick, quickSyncPlan, RETRY_CODES, applyQueue, nextPendingId,
-  parseRoute, flushQueue, serverHas, isIncoming, topCats, compareLine, pickDay,
+  parseRoute, flushQueue, serverHas, isIncoming, topCats, compareLine, pickDay, isSettled,
 } from './logic.js';
 import { call, isConfigured, getConfig } from './api.js';
 import { syncSwConfig, takePendingOpen, refreshPush } from './push.js';
@@ -17,7 +17,7 @@ const KEY_CATS = 'gb.categories';
 // 카테고리 9개 (2026-12-15 결정에 자기계발을 더함, FR-R43). 서버 categories를 받으면 그것으로 바뀐다.
 const DEFAULT_CATS = [
   ['food', '식비'], ['cafe', '카페'], ['tobacco', '담배'], ['cvs', '편의점'],
-  ['shop', '쇼핑'], ['living', '생활'], ['sub', '구독'], ['self', '자기계발'], ['other', '기타'],
+  ['shop', '쇼핑'], ['living', '생활'], ['sub', '구독'], ['self', '자기계발'], ['medical', '의료'], ['other', '기타'],
 ].map(([id, name], i) => ({ id, name, order: i + 1, hidden: false }));
 
 const state = {
@@ -516,8 +516,9 @@ function calendar(md) {
     h('i', { class: 'cd-dot' + (x.pending ? ' on' : '') }),
     h('span', { class: 'cd-n', text: d }),
     // 금액은 숫자로 다 쓴다. 안 들어가면 fitCal이 그 칸만 줄인다 (사용자 결정 2026-12-17).
-    x.in ? h('span', { class: 'cd-in', text: '+' + won(x.in).slice(1), 'data-short': '+' + shortWon(x.in) }) : null,
-    x.out ? h('span', { class: 'cd-out' + (x.big ? ' big' : ''), text: '-' + won(x.out).slice(1), 'data-short': '-' + shortWon(x.out) }) : null);
+    // 1,000원보다 작으면 「+1원」처럼 원을 붙인다 (「+1」은 뜻이 안 읽힘, 2026-12-18).
+    x.in ? h('span', { class: 'cd-in', text: '+' + calWon(x.in), 'data-short': '+' + calShort(x.in) }) : null,
+    x.out ? h('span', { class: 'cd-out' + (x.big ? ' big' : ''), text: '-' + calWon(x.out), 'data-short': '-' + calShort(x.out) }) : null);
   };
   return h('section', { class: 'cal' },
     h('div', { class: 'cal-wd', 'aria-hidden': 'true' }, ...['일', '월', '화', '수', '목', '금', '토'].map((w) => h('span', { text: w }))),
@@ -525,6 +526,10 @@ function calendar(md) {
     h('button', { class: 'cal-tg', 'aria-label': state.calOpen ? '달력 접기' : '달력 펼치기', onclick: () => { state.calOpen = !state.calOpen; render(); } },
       state.calOpen ? '⌃' : '⌄'));
 }
+
+/** 달력 칸 금액: 쉼표 숫자, 1,000원보다 작으면 뒤에 원 (FR-L16). */
+const calWon = (v) => won(v).slice(1) + (Math.abs(v) < 1000 ? '원' : '');
+const calShort = (v) => shortWon(v) + (Math.abs(v) < 1000 ? '원' : '');
 
 /** 달력 칸에 안 들어가는 금액은 글씨를 8px까지 줄이고 그래도 넘치면 만 단위로. 말줄임은 쓰지 않는다. */
 function fitCal(root) {
@@ -591,7 +596,10 @@ function txRow(t, now, failed, to) {
   // 목록에는 출처(은행 이름)를 빼고 가맹점만 보인다. 가맹점이 없을 때만 출처를 쓴다 (사용자 결정 2026-12-14).
   // 입금에는 카테고리를 보이지 않는다: 정산인지 아닌지 목록에서 알 수 없게 한다 (사용자 결정 2026-12-15).
   // 담배를 나눈 결제는 「담배 4,800 / 식비 3,700」처럼 나눈 금액으로 (FR-R25, 2026-12-17).
+  // 정산된 지출은 카테고리 대신 「정산됨」이고 금액은 흐리게 (FR-R45, 사용자 요청 2026-12-18).
+  const settled = isSettled(t) && t.kind === 'PAYMENT';
   const cat = t.kind === 'DEPOSIT' || t.kind === 'TRANSFER' ? ''
+    : settled ? '정산됨'
     : Array.isArray(t.split) && t.split.length > 1 ? t.split.map((p) => catName(p.cat) + ' ' + won(p.amount).slice(1)).join(' / ')
       : catName(t.category_id && t.cat && t.cat !== 'none' ? t.cat : t.category_id); // 저장 칸이 있으면 서버가 정한 화면 카테고리 (편의점 커피는 카페)
   const sub = [t.merchant || src, cat, t.reason || memoAsReason ? '' : memo].filter(Boolean).join(' / ');
@@ -599,9 +607,9 @@ function txRow(t, now, failed, to) {
   const incoming = isIncoming(t);
   const amtText = failed ? '₩?' : (incoming ? '+' : '') + won(Math.abs(t.amount));
   const amtClass = 'amt' + (t.kind === 'DEPOSIT' ? ' dep' : t.kind === 'REFUND' ? ' plus'
-    : t.kind === 'TRANSFER' ? (incoming ? ' moved' : ' moved-out') : t.kind === 'TOPUP' ? ' moved-out' : '');
+    : t.kind === 'TRANSFER' ? (incoming ? ' moved' : ' moved-out') : t.kind === 'TOPUP' || settled ? ' moved-out' : '');
   return h('li', null, h('button', {
-    class: 'tx' + (failed ? ' failed' : '') + (t._queued ? ' queued' : ''),
+    class: 'tx' + (failed ? ' failed' : '') + (t._queued ? ' queued' : '') + (settled ? ' settled' : ''),
     onclick: () => (local ? toast('아직 보내는 중이라 고칠 수 없어요') : go(to || `#/r/${t.id}`)),
   },
   txAvatar(t),

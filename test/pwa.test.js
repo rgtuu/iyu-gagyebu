@@ -352,10 +352,12 @@ test('보고 막대: 가장 큰 값이 100, 0과 음수는 0, 작은 값도 최�
   assert.equal(weekLabel({ week: '2026-12-14', week_end: '2026-12-20' }), '12/14 ~ 12/20');
 });
 
-test('정산과 내 계좌 이동: 정산은 입금의 「정산」만, 이동은 이유 없이 DONE, 되돌리면 적어 둔 종류', async () => {
+test('정산과 내 계좌 이동: 정산은 입금과 결제의 「정산」 (FR-R45), 이동은 이유 없이 DONE, 되돌리면 적어 둔 종류', async () => {
   const { isSettled, serverHas, transferUndoKind, isIncoming, statusAfterEdit, applyQueue } = await load('logic.js');
   assert.equal(isSettled({ kind: 'DEPOSIT', category_id: '정산' }), true);
-  assert.equal(isSettled({ kind: 'PAYMENT', category_id: '정산' }), false);
+  assert.equal(isSettled({ kind: 'PAYMENT', category_id: '정산' }), true);
+  assert.equal(isSettled({ kind: 'REFUND', category_id: '정산' }), false);
+  assert.equal(statusAfterEdit({ kind: 'PAYMENT', source: 'HANA_BANK', category_id: '정산', reason: '' }), 'DONE');
   assert.equal(isSettled({ kind: 'DEPOSIT', category_id: '' }), false);
   assert.equal(serverHas({ features: ['report', 'settle'] }, 'settle'), true);
   assert.equal(serverHas({}, 'report'), false, '예전 서버');
@@ -383,7 +385,7 @@ test('보고 화면 파일이 서비스 워커 버전과 함께 올라감', () =
   const fs = require('node:fs');
   const root = path.join(__dirname, '..', 'pwa');
   const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-  assert.match(sw, /const VERSION = 'v55';/);
+  assert.match(sw, /const VERSION = 'v56';/);
   const rep = fs.readFileSync(path.join(root, 'js', 'report.js'), 'utf8');
   assert.ok(rep.includes('export async function renderReport'), '분석 화면 (FR-R31)');
   assert.ok(sw.includes("'./js/report.js'"), '보고 화면 파일도 오프라인 저장');
@@ -689,4 +691,21 @@ test('앱이 켜질 때 구독 다시 올리기: 허락받고 구독이 있으�
     delete globalThis.PushManager;
     delete globalThis.Notification;
   }
+});
+
+test('정산된 지출 줄과 달력 작은 금액 (FR-R45, FR-L16, 2026-12-18)', () => {
+  const fs = require('node:fs');
+  const app = fs.readFileSync(path.join(__dirname, '..', 'pwa', 'js', 'app.js'), 'utf8');
+  const rec = fs.readFileSync(path.join(__dirname, '..', 'pwa', 'js', 'record.js'), 'utf8');
+  assert.match(app, /settled \? '정산됨'/, '정산된 결제는 카테고리 대신 「정산됨」');
+  assert.match(app, /TOPUP' \|\| settled \? ' moved-out'/, '금액은 충전처럼 흐리게');
+  assert.match(rec, /t\.kind === 'PAYMENT' && has\('settle_pay'\)/, '결제 정산 버튼은 새 서버일 때만');
+  // 달력 칸: 1,000원보다 작으면 원을 붙인다 (12-17 「+1」)
+  const won = (n) => '₩' + String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const src = /const calWon = (.+);/.exec(app)[1];
+  const calWon = new Function('won', 'return ' + src)(won);
+  assert.equal(calWon(1), '1원');
+  assert.equal(calWon(999), '999원');
+  assert.equal(calWon(1000), '1,000');
+  assert.equal(calWon(141200), '141,200');
 });

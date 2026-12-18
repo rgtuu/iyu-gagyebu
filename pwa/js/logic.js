@@ -130,6 +130,7 @@ export function isSubscription(tx) {
 export function statusAfterEdit(tx, amountGiven) {
   if (tx.status === 'PARSE_FAILED' && !amountGiven) return 'PARSE_FAILED';
   if (tx.reason && String(tx.reason).trim()) return 'DONE';
+  if (tx.kind === 'PAYMENT' && tx.category_id === SETTLE) return 'DONE'; // 정산된 지출 (FR-R45)
   if (tx.kind === 'TOPUP' || tx.kind === 'DEPOSIT' || tx.kind === 'TRANSFER') return 'DONE';
   if (tx.source === 'COUPANG') return 'DONE';
   if (isSubscription(tx)) return 'DONE';
@@ -138,9 +139,9 @@ export function statusAfterEdit(tx, amountGiven) {
 
 /* ---------- 주간 보고, 정산, 내 계좌 이동 (FR-R01~R20) ---------- */
 
-/** 사용자가 누른 정산: 입금의 카테고리 칸에 글자 「정산」 (사양서 v1.3). */
+/** 사용자가 누른 정산: 입금과 결제의 카테고리 칸에 글자 「정산」 (사양서 v1.3, 결제는 2026-12-18 FR-R45). */
 export const SETTLE = '정산';
-export const isSettled = (tx) => tx.kind === 'DEPOSIT' && tx.category_id === SETTLE;
+export const isSettled = (tx) => (tx.kind === 'DEPOSIT' || tx.kind === 'PAYMENT') && tx.category_id === SETTLE;
 
 /** 서버가 보고, 정산, 내 계좌 이동을 아는지. 예전 서버의 list에는 features가 없다. */
 export function serverHas(list, feature) {

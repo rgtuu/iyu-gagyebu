@@ -54,7 +54,7 @@ test('보고 토큰이 없으면 보고 토큰 역할만 없고 나머지는 그
   assert.equal(env.post({ token: '', action: 'report_data' }).error, 'unauthorized');
 });
 
-test('report_data: 그 주 기록과 앞 7일 기록, 카테고리 9개, 서버 합계', () => {
+test('report_data: 그 주 기록과 앞 7일 기록, 카테고리 10개, 서버 합계', () => {
   const { make, call } = setup();
   make(9000, '2026-12-10T12:00:00+09:00', { merchant: '김밥천국' }); // 지난주 (정산 맞추기용)
   make(4500, '2026-12-15T09:00:00+09:00', { merchant: '스타벅스', reason: '커피' });
@@ -65,7 +65,7 @@ test('report_data: 그 주 기록과 앞 7일 기록, 카테고리 9개, 서버 
   assert.equal(r.ok, true);
   assert.equal(r.week, '2026-12-14');
   assert.equal(r.week_end, '2026-12-20');
-  assert.deepEqual(r.categories.map((c) => c.name), ['식비', '카페', '담배', '편의점', '쇼핑', '생활', '구독', '자기계발', '기타']);
+  assert.deepEqual(r.categories.map((c) => c.name), ['식비', '카페', '담배', '편의점', '쇼핑', '생활', '구독', '자기계발', '의료', '기타']);
   assert.equal(r.transactions.length, 4);
   assert.deepEqual(r.transactions.map((t) => t.in_week), [false, true, true, true]);
   assert.equal(r.transactions[0].dedupe_key, undefined, '내부 칸은 보내지 않음');
@@ -130,17 +130,30 @@ test('가게 기억: 앱에서 카테고리를 고치면 그 가게의 새 기�
   assert.equal(env.post({ token: w, action: 'update', id: ing.id, category_id: 'cvs', remember_merchant: 'yes' }).error, 'bad_request');
 });
 
-test('정산: 사용자가 누르면 입금 카테고리 칸에 「정산」, 상태 DONE, 결제에는 못 씀', () => {
+test('정산: 사용자가 누르면 입금과 결제 카테고리 칸에 「정산」, 상태 DONE, 환불과 충전에는 못 씀 (FR-R45)', () => {
   const { env, w, make } = setup();
   const pay = make(20000, '2026-12-19T19:00:00+09:00', { merchant: '고기집' });
+  const refund = make(-3000, '2026-12-19T20:00:00+09:00', { kind: 'REFUND', merchant: '고기집' });
   const dep = make(10000, '2026-12-20T10:00:00+09:00', { kind: 'DEPOSIT', merchant: '홍길동' });
   assert.equal(dep.status, 'DONE');
   const u = env.post({ token: w, action: 'update', id: dep.id, reason: '고기 나눈 거', category_id: '정산' });
   assert.equal(u.ok, true);
   assert.equal(u.transaction.category_id, '정산');
   assert.equal(u.transaction.status, 'DONE');
-  assert.equal(env.post({ token: w, action: 'update', id: pay.id, category_id: '정산' }).error, 'bad_category');
-  assert.equal(env.post({ token: w, action: 'create', amount: 100, category_id: '정산' }).error, 'bad_category');
+  assert.equal(pay.status, 'PENDING_REASON');
+  const p = env.post({ token: w, action: 'update', id: pay.id, category_id: '정산' });
+  assert.equal(p.ok, true, '결제도 정산으로 표시함 (2026-12-18)');
+  assert.equal(p.transaction.category_id, '정산');
+  assert.equal(p.transaction.status, 'DONE', '정산된 지출은 이유를 묻지 않음');
+  assert.equal(env.post({ token: w, action: 'list' }).pending.some((t) => t.id === pay.id), false);
+  assert.equal(env.post({ token: w, action: 'update', id: refund.id, category_id: '정산' }).error, 'bad_category');
+  assert.equal(env.post({ token: w, action: 'create', amount: 100, kind: 'TOPUP', category_id: '정산' }).error, 'bad_category');
+  assert.equal(env.post({ token: w, action: 'create', amount: 100, category_id: '정산' }).transaction.status, 'DONE');
+  // 결제를 내 계좌 이동으로 바꾸면 정산 표시가 지워지고 정산을 풀면 이유를 다시 물음
+  assert.equal(env.post({ token: w, action: 'update', id: pay.id, kind: 'TRANSFER' }).transaction.category_id, '');
+  env.post({ token: w, action: 'update', id: pay.id, kind: 'PAYMENT' });
+  env.post({ token: w, action: 'update', id: pay.id, category_id: '정산' });
+  assert.equal(env.post({ token: w, action: 'update', id: pay.id, category_id: '' }).transaction.status, 'PENDING_REASON');
   // 입금이 아니게 바꾸면 정산 표시가 지워진다
   const t = env.post({ token: w, action: 'update', id: dep.id, kind: 'TRANSFER' }).transaction;
   assert.equal(t.category_id, '');
@@ -151,10 +164,10 @@ test('정산: 사용자가 누르면 입금 카테고리 칸에 「정산」, �
   // list는 입금 줄의 정산을 이유 힌트에 넣지 않는다
   const l = env.post({ token: w, action: 'list' });
   assert.equal(l.hints.reasons.includes('고기 나눈 거'), false);
-  assert.deepEqual(l.features, ['report', 'settle', 'transfer', 'report_settings', 'month', 'search']);
+  assert.deepEqual(l.features, ['report', 'settle', 'settle_pay', 'transfer', 'report_settings', 'month', 'search']);
 });
 
-test('홈 합계: 오늘과 이번 주는 사용자 정산만, 이번 달은 Claude 정산도 뺌. 입금과 이동은 소비가 아님', () => {
+test('홈 합계: 정산된 지출은 세지 않고 정산 입금은 빼지 않음 (FR-R45). 입금과 이동은 소비가 아님', () => {
   const { env, w, make, call } = setup();
   make(20000, '2026-12-20T12:00:00+09:00');
   make(5000, '2026-12-18T12:00:00+09:00');
@@ -163,12 +176,16 @@ test('홈 합계: 오늘과 이번 주는 사용자 정산만, 이번 달은 Cla
   make(50000, '2026-12-20T14:00:00+09:00', { kind: 'DEPOSIT' }); // 월급 같은 입금
   const tr = make(100000, '2026-12-20T15:00:00+09:00');
   env.post({ token: w, action: 'update', id: tr.id, kind: 'TRANSFER' });
+  const card = make(9000, '2026-12-20T16:00:00+09:00', { merchant: '삼성카드' });
   env.post({ token: w, action: 'update', id: mine.id, category_id: '정산' });
   let s = env.post({ token: w, action: 'list' }).summary;
-  assert.deepEqual(s, { today: 12000, week: 17000, month: 17000 });
+  assert.deepEqual(s, { today: 29000, week: 34000, month: 34000 }, '정산 입금은 빼지 않음');
+  env.post({ token: w, action: 'update', id: card.id, category_id: '정산' });
+  s = env.post({ token: w, action: 'list' }).summary;
+  assert.deepEqual(s, { today: 20000, week: 25000, month: 25000 }, '정산된 지출은 처음부터 세지 않음');
   assert.equal(call('report_save', { text: '보고', settlements: [{ deposit_id: claude.id, category_id: 'food' }] }).ok, true);
   s = env.post({ token: w, action: 'list' }).summary;
-  assert.deepEqual(s, { today: 12000, week: 17000, month: 14000 });
+  assert.deepEqual(s, { today: 20000, week: 25000, month: 25000 }, 'Claude 정산 입금도 빼지 않음');
 });
 
 test('홈 합계: reports 탭을 못 읽어도 list는 멈추지 않음', () => {
@@ -215,9 +232,9 @@ test('report_save: 숫자는 서버가 계산, 같은 주를 다시 쓰면 바�
   assert.equal(r.ok, true);
   assert.equal(r.previous_refreshed, true);
   assert.equal(r.report.spend, 6000);
-  assert.equal(r.report.settled, 4000);
-  assert.equal(r.report.total, 2000);
-  assert.equal(r.report.income, 4000);
+  assert.equal(r.report.settled, 0, '정산된 지출이 없음 (FR-R45)');
+  assert.equal(r.report.total, 6000, 'Claude 정산 입금은 합계에서 빼지 않음');
+  assert.equal(r.report.income, 0, 'Claude 정산 입금은 들어온 돈에서 빠짐');
   assert.deepEqual(r.report.settlements, [{ deposit_id: dep.id }]);
   const rows = Object.fromEntries(env.repo.listReports().map((x) => [x.week, x]));
   assert.equal(rows['2026-12-07'].total, 12000);
@@ -254,7 +271,7 @@ test('report_get: 최근 5주 합계와 고른 주의 카테고리 막대 (큰 �
   assert.equal(r.weeks[4].has_report, false);
   assert.equal(r.detail.week, '2026-12-14');
   assert.deepEqual(r.detail.by_category.slice(0, 3).map((c) => [c.name, c.amount]), [['식비', 12000], ['카페', 4500], ['미분류', 3000]]);
-  assert.equal(r.detail.by_category.length, 10);
+  assert.equal(r.detail.by_category.length, 11);
   assert.equal(r.detail.report, null);
   assert.equal(r.detail.transactions.length, 3);
   assert.equal(r.detail.transactions.find((t) => t.merchant === '모름').cat, 'none');
@@ -268,14 +285,52 @@ test('report_get: 최근 5주 합계와 고른 주의 카테고리 막대 (큰 �
   assert.equal(call('report_get', { weeks: '5' }).error, 'bad_weeks');
 });
 
-test('합계는 0 아래로 내려가지 않음: 정산이 그날 쓴 돈보다 커도 0', () => {
+test('합계는 0 아래로 내려가지 않음: 환불이 쓴 돈보다 커도 0, 정산된 지출은 settled에만', () => {
   const { env, w, make, call } = setup();
-  make(2000, '2026-12-15T12:00:00+09:00');
-  const dep = make(6000, '2026-12-20T10:00:00+09:00', { kind: 'DEPOSIT' });
+  make(2000, '2026-12-20T09:00:00+09:00');
+  make(-6000, '2026-12-20T10:00:00+09:00', { kind: 'REFUND' });
+  const card = make(5000, '2026-12-20T11:00:00+09:00');
+  env.post({ token: w, action: 'update', id: card.id, category_id: '정산' });
+  const dep = make(6000, '2026-12-20T12:00:00+09:00', { kind: 'DEPOSIT' });
   env.post({ token: w, action: 'update', id: dep.id, category_id: '정산' });
   assert.deepEqual(env.post({ token: w, action: 'list' }).summary, { today: 0, week: 0, month: 0 });
   const g = call('report_get', { weeks: 1 });
   assert.equal(g.weeks[0].total, 0);
-  assert.equal(g.detail.settled, 6000);
-  assert.equal(g.detail.spend, 2000);
+  assert.equal(g.detail.settled, 5000);
+  assert.equal(g.detail.spend, -4000);
+  assert.equal(g.detail.income, 0, '정산 입금은 들어온 돈이 아님');
+  assert.equal(g.detail.transactions.find((t) => t.id === card.id).cat, undefined, '정산된 지출은 막대에 없음');
+});
+
+test('의료 (FR-R44): 병원과 약국 문자는 들어올 때 의료, 가게 기억이 먼저, 규칙은 생활보다 의료가 먼저', () => {
+  const { env, w, make, call } = setup();
+  const raw = fixture('hana_bank/withdraw_100.txt');
+  const ingestAs = (merchant, at) => {
+    const r = env.post({ token: w, action: 'ingest', raw_text: raw.replace('토스 김가명', merchant).replace('출금100원', '출금' + at.slice(14, 16) + '00원'), received_at: at });
+    return env.repo.allTransactions().find((t) => t.id === r.id);
+  };
+  const hosp = ingestAs('우리호병원', '2026-12-18T16:32:00+09:00');
+  assert.equal(hosp.merchant, '우리호병원');
+  assert.equal(hosp.category_id, 'medical');
+  assert.equal(hosp.status, 'PENDING_REASON', '상태는 그대로 (알림 그대로)');
+  assert.equal(ingestAs('단비약국', '2026-12-18T16:39:00+09:00').category_id, 'medical');
+  assert.equal(ingestAs('스타벅스', '2026-12-18T16:41:00+09:00').category_id, '', '의료 낱말이 없으면 비워 둠');
+  // 가게 기억이 먼저
+  const t = make(5000, '2026-12-18T10:00:00+09:00', { merchant: '동네의원' });
+  env.post({ token: w, action: 'update', id: t.id, category_id: 'other', remember_merchant: true });
+  assert.equal(ingestAs('동네의원', '2026-12-18T16:45:00+09:00').category_id, 'other');
+  // 화면 규칙: 이유에 약국이 있으면 생활이 아니라 의료, 옛 health는 의료
+  const empty = make(3000, '2026-12-18T11:00:00+09:00', { merchant: '하나,출금', reason: '약국 / 감기약' });
+  const old = make(7000, '2026-12-18T11:30:00+09:00', { merchant: '어딘가', reason: 'x' });
+  env.repo.updateTransaction({ ...env.repo.findTransactionById(old.id), category_id: 'health' });
+  const m = env.post({ token: env.tokens.read, action: 'month' });
+  const cat = (id) => m.transactions.find((x) => x.id === id).cat;
+  assert.equal(cat(empty.id), 'medical');
+  assert.equal(cat(old.id), 'medical');
+  assert.equal(cat(hosp.id), 'medical');
+  // 이미 들어온 빈 기록은 report_categorize로 카테고리 칸만 의료, 이유는 그대로
+  const r = call('report_categorize', { items: [{ id: empty.id, category_id: 'medical' }] });
+  assert.equal(r.results[0].result, 'set');
+  const after = env.repo.allTransactions().find((x) => x.id === empty.id);
+  assert.deepEqual([after.category_id, after.reason], ['medical', '약국 / 감기약']);
 });

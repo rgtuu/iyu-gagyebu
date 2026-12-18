@@ -1,7 +1,7 @@
 /**
  * 홈과 분석 화면의 한 달 읽기, 그리고 검색 (2026-12-17, FR-L16, FR-L17, FR-R31~R35).
  *
- * 합계 기준은 홈 합계와 같다: 소비 = 결제와 환불 (isSpend_), 이번 달 합계 = 소비 - 정산 (0 아래로 안 내려감).
+ * 합계 기준은 홈 합계와 같다: 소비 = 정산되지 않은 결제와 환불 (isSpend_), 이번 달 합계 = 소비 (0 아래로 안 내려감, FR-R45).
  * 날짜 칸의 금액은 그날 소비와 들어온 돈이다 (정산은 날짜 칸에서 빼지 않고 위 합계에서만 뺀다).
  * 카테고리가 빈 결제는 서버 규칙(ruleCategory_)으로 정한 카테고리로 센다. 화면 계산만이고 기록은 고치지 않는다.
  */
@@ -72,7 +72,11 @@ function attachCategory_(t, o, env) {
   return parts;
 }
 
-/** [fromMs, toMs) 의 소비, 정산, 들어온 돈. total = max(0, 소비 - 정산). */
+/**
+ * [fromMs, toMs) 의 소비, 정산된 지출, 들어온 돈. total = max(0, 소비).
+ * 소비(isSpend_)에는 정산된 결제가 없다. settled는 정산된 결제의 합으로 보여 주기만 한다 (FR-R45).
+ * 정산으로 표시한 입금은 들어온 돈에서 빠진다.
+ */
 function rangeTotals_(all, fromMs, toMs, env) {
   var r = { spend: 0, settled: 0, income: 0, total: 0 };
   all.forEach(function (t) {
@@ -80,12 +84,10 @@ function rangeTotals_(all, fromMs, toMs, env) {
     if (isNaN(at) || at < fromMs || at >= toMs) return;
     var amount = Number(t.amount) || 0;
     if (isSpend_(t)) r.spend += amount;
-    else if (t.kind === 'DEPOSIT') {
-      if (isUserSettled_(t) || env.claudeIds[t.id]) r.settled += amount;
-      else r.income += amount;
-    }
+    else if (isSettledSpend_(t)) r.settled += amount;
+    else if (t.kind === 'DEPOSIT' && !isUserSettled_(t) && !env.claudeIds[t.id]) r.income += amount;
   });
-  r.total = Math.max(0, r.spend - r.settled);
+  r.total = Math.max(0, r.spend);
   return r;
 }
 
@@ -97,7 +99,7 @@ function bigSpendMin_(all, nowMs) {
   var from = nowMs - MONTH_BIG_DAYS_ * DAY_MS_;
   var amounts = all.filter(function (t) {
     var at = Date.parse(t.occurred_at);
-    return t.kind === 'PAYMENT' && at >= from && at < nowMs;
+    return t.kind === 'PAYMENT' && isSpend_(t) && at >= from && at < nowMs;
   }).map(function (t) { return Number(t.amount) || 0; });
   return Math.max(MONTH_BIG_MIN_, MONTH_BIG_TIMES_ * median_(amounts));
 }

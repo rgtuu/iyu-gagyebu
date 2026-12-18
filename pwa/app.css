@@ -150,6 +150,8 @@ button { cursor: pointer; touch-action: manipulation; user-select: none; -webkit
 .tx.failed { background: var(--warn-soft); }
 .tx.failed .r.none, .tx.failed .amt { color: var(--warn); font-weight: 600; }
 .tx.queued .sub { color: var(--wait); }
+/* 정산된 지출: 합계에 넣지 않아 제목도 흐리게 (FR-R45) */
+.tx.settled .r { color: var(--faint); }
 
 /* 불러오는 동안의 뼈대: 실제 홈과 같은 자리에 회색 칸을 둔다. 움직임 줄이기 설정이면 반짝임을 끈다. */
 .sk {
