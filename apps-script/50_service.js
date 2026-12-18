@@ -180,19 +180,27 @@ function actionIngest_(req, ctx) {
   // 구독 목록과 맞으면 카테고리 「구독」을 먼저 붙인다 (FR-H12). 상태는 statusFor_가 DONE으로 둔다.
   if (parsed.parsed_ok) applySubscription_(tx);
   tx.status = parsed.parsed_ok ? statusFor_(tx) : 'PARSE_FAILED';
+  // 알림을 먼저 보낸다 (FR-I13, 사용자 결정 2026-12-18 「알림 먼저 보내게 해」). 같은 원문 확인은 위에서 끝났다.
+  // 시트 쓰기, 가맹점 카테고리, 알림 문구와 push_log는 보낸 뒤 이 잠금 안에서 한다. 알림이 실패해도 기록은 그대로 쓴다.
+  var pushed = null;
+  try { pushed = pushBeforeSave_(ctx, tx); } catch (e) { console.error('push send: ' + e); }
   applyMerchantMemory_(repo, tx);
-  repo.insertTransaction(tx);
-  repo.insertRawSignal({
-    id: ulid_(now),
-    transaction_id: tx.id,
-    source_hint: hint,
-    raw_masked: parsed.raw_masked,
-    raw_hash: rawHash,
-    received_at: tx.received_at,
-    expires_at: kstIso_(now + RAW_KEEP_DAYS_ * DAY_MS_, true)
-  });
-  // 기록을 저장한 뒤에 알림을 건다. 실제 전송은 잠금을 푼 뒤 (ctx.after). 알림이 실패해도 기록은 그대로다.
-  try { onIngestedForPush_(ctx, tx); } catch (e) { console.error('push queue: ' + e); }
+  try {
+    repo.insertTransaction(tx);
+    repo.insertRawSignal({
+      id: ulid_(now),
+      transaction_id: tx.id,
+      source_hint: hint,
+      raw_masked: parsed.raw_masked,
+      raw_hash: rawHash,
+      received_at: tx.received_at,
+      expires_at: kstIso_(now + RAW_KEEP_DAYS_ * DAY_MS_, true)
+    });
+  } catch (e) {
+    if (pushed) { try { pushAfterSave_(ctx, pushed, e); } catch (e2) { console.error('push log: ' + e2); } }
+    throw e;
+  }
+  if (pushed) { try { pushAfterSave_(ctx, pushed, null); } catch (e) { console.error('push log: ' + e); } }
   return ingestReply_(tx, { topup_candidate: parsed.topup_candidate });
 }
 

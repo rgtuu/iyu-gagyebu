@@ -104,16 +104,23 @@ test('구독: 알려진 푸시 서비스 주소만 받고, 같은 주소는 한 
   assert.equal(env.post({ token: env.tokens.read, action: 'push_subscribe', endpoint: APPLE }).error, 'forbidden');
 });
 
-test('결제 문자: 기록을 먼저 저장하고, 잠금을 푼 뒤 내용 없는 푸시를 보낸다', () => {
+test('결제 문자: 시트에 쓰기 전에 알림부터 보내고, 쓴 뒤 문구와 기록을 남긴다 (2026-12-18 「알림 먼저 보내게 해」)', () => {
   const env = pushEnv('2026-12-15T14:00:00+09:00');
   subscribe(env);
+  const atSend = [];
+  env.ctx.http = (url, opts) => {
+    env.sent.push({ url, opts });
+    atSend.push({ txs: env.repo.allTransactions().length, notes: env.core.readJsonSetting_(env.repo, 'push_notes', []).length });
+    return { code: 201, body: '' };
+  };
   env.clock.t = Date.parse('2026-12-15T21:38:00+09:00');
+  env.ctx.started = Date.now();
   const r = env.w({ action: 'ingest', raw_text: hana('12/15 21:38', '1,300', 'GS25'), received_at: '2026-12-15T21:38:00+09:00' });
   assert.equal(r.ok, true);
-  assert.equal(env.sent.length, 0, '응답 전에는 보내지 않는다');
-  assert.equal(env.repo.allTransactions().length, 1, '기록은 이미 저장');
-  env.runJobs();
-  assert.equal(env.sent.length, 1);
+  assert.equal(env.sent.length, 1, '응답 안에서 이미 보냄 (잠금을 푼 뒤로 미루지 않음)');
+  assert.deepEqual(atSend, [{ txs: 0, notes: 0 }], '보낼 때는 아직 시트에 아무것도 안 씀');
+  assert.equal(env.jobs.length, 0);
+  assert.equal(env.repo.allTransactions().length, 1, '보낸 뒤 기록을 씀');
   assert.equal(env.sent[0].url, APPLE);
   assert.equal(env.sent[0].opts.payload, '');
 
@@ -121,6 +128,40 @@ test('결제 문자: 기록을 먼저 저장하고, 잠금을 푼 뒤 내용 없
   assert.deepEqual(n.note, { id: n.note.id, kind: 'payment', text: '작성이 필요한 지출이 있습니다.', url: `#/r/${r.id}?push=1` });
   // 가맹점과 금액은 문구에 없다
   assert.ok(!/GS25|1,300/.test(JSON.stringify(n.note)));
+  const log = plainLast(env.core.readJsonSetting_(env.repo, 'push_log', []));
+  assert.equal(log.tx_id, r.id);
+  assert.equal(typeof log.total_ms, 'number');
+});
+
+test('알림을 보낸 뒤 시트 쓰기가 실패하면 save_error를 남기고 오류를 돌려준다. 다시 보내면 기록이 생긴다', () => {
+  const env = pushEnv('2026-12-15T14:00:00+09:00');
+  subscribe(env);
+  const insert = env.repo.insertTransaction.bind(env.repo);
+  env.repo.insertTransaction = () => { throw new Error('Service Spreadsheets timed out'); };
+  env.clock.t = Date.parse('2026-12-15T15:00:00+09:00');
+  const raw = hana('12/15 15:00', '4,500', '스타벅스');
+  // Apps Script에서는 doPost의 safeRun_이 이 예외를 오류 응답으로 바꿔 단축어에 돌려준다.
+  assert.throws(() => env.w({ action: 'ingest', raw_text: raw, received_at: '2026-12-15T15:00:00+09:00' }), /timed out/);
+  assert.equal(env.sent.length, 1, '알림은 이미 감');
+  assert.equal(env.repo.allTransactions().length, 0);
+  const log = plainLast(env.core.readJsonSetting_(env.repo, 'push_log', []));
+  assert.match(log.save_error, /timed out/);
+  assert.equal(env.core.readJsonSetting_(env.repo, 'push_notes', []).length, 0, '없는 기록의 문구는 남기지 않음');
+  env.repo.insertTransaction = insert;
+  const again = env.w({ action: 'ingest', raw_text: raw, received_at: '2026-12-15T15:00:00+09:00' });
+  assert.equal(again.ok, true);
+  assert.equal(env.repo.allTransactions().length, 1);
+  assert.equal(env.sent.length, 2, '다시 보내면 알림도 한 번 더 (사양서 FR-I13 예외)');
+});
+
+test('같은 문자가 두 번 와도 알림은 한 번 (먼저 보내도 중복 확인은 보내기 전에)', () => {
+  const env = pushEnv('2026-12-15T14:00:00+09:00');
+  subscribe(env);
+  const raw = hana('12/15 15:00', '4,500', '스타벅스');
+  env.ingestAt('2026-12-15T15:00:00+09:00', raw);
+  const dup = env.ingestAt('2026-12-15T15:00:05+09:00', raw);
+  assert.equal(dup.duplicate, true);
+  assert.equal(env.sent.length, 1);
 });
 
 test('보내지 않는 것: 카카오페이, 쿠페이 충전, 입금, 쿠팡 주문', () => {

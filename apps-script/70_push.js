@@ -410,7 +410,18 @@ function appendPushLog_(ctx, entry) {
  * 결과(호스트와 상태 코드만, 구독 주소 전체는 빼고)를 push_log에 남긴다 (FR-I13, 2026-12-17).
  */
 function sendPushAll_(ctx, insideLock, info) {
-  var subs = pushSubs_(ctx.repo);
+  var sent = sendToSubs_(ctx, pushSubs_(ctx.repo), info);
+  var save = function () { savePushResult_(ctx, info, sent, true); };
+  try {
+    if (insideLock) save(); else runLocked_(ctx, save);
+  } catch (e) {
+    console.error('push log: ' + e);
+  }
+  return sent.results;
+}
+
+/** 보내기만 한다 (시트에 쓰지 않음). 돌려주는 것: { results, gone, entry, allEnc } */
+function sendToSubs_(ctx, subs, info) {
   var results = [];
   var gone = {};
   var encMs = null;
@@ -438,28 +449,55 @@ function sendPushAll_(ctx, insideLock, info) {
   if (encMs !== null) entry.enc_ms = encMs;
   if (info && info.ingest_ms !== undefined) entry.ingest_ms = info.ingest_ms;
   if (info && info.queued) entry.send_ms = Date.now() - info.queued;
+  if (ctx.started) entry.total_ms = Date.now() - ctx.started;
   // 모든 구독에 암호화로 갔으면 폰이 되묻지 않으므로 받아 감으로 표시 (나중의 되묻기가 이 문구를 받아 가지 않게).
   var allEnc = results.length > 0 && results.every(function (r) { return r.enc && r.status >= 200 && r.status < 300; });
-  var save = function () {
-    if (entry.dropped) {
-      writeJsonSetting_(ctx, 'push_subs', pushSubs_(ctx.repo).filter(function (s) { return !gone[s.endpoint]; }));
-    }
-    if (allEnc && info && info.note_id) {
-      var notes = readJsonSetting_(ctx.repo, 'push_notes', []);
-      if (Array.isArray(notes)) {
-        var hit = false;
-        notes.forEach(function (n) { if (n.id === info.note_id && !n.shown) { n.shown = true; n.via = 'push'; hit = true; } });
-        if (hit) writeJsonSetting_(ctx, 'push_notes', notes);
-      }
-    }
-    appendPushLog_(ctx, entry);
-  };
-  try {
-    if (insideLock) save(); else runLocked_(ctx, save);
-  } catch (e) {
-    console.error('push log: ' + e);
+  return { results: results, gone: gone, entry: entry, allEnc: allEnc };
+}
+
+/** 보낸 결과를 시트에 남긴다. 잠금 안에서 부른다. markNote: 이미 적어 둔 알림 문구를 받아 감으로 표시할지. */
+function savePushResult_(ctx, info, sent, markNote) {
+  if (sent.entry.dropped) {
+    writeJsonSetting_(ctx, 'push_subs', pushSubs_(ctx.repo).filter(function (s) { return !sent.gone[s.endpoint]; }));
   }
-  return results;
+  if (markNote && sent.allEnc && info && info.note_id) {
+    var notes = readJsonSetting_(ctx.repo, 'push_notes', []);
+    if (Array.isArray(notes)) {
+      var hit = false;
+      notes.forEach(function (n) { if (n.id === info.note_id && !n.shown) { n.shown = true; n.via = 'push'; hit = true; } });
+      if (hit) writeJsonSetting_(ctx, 'push_notes', notes);
+    }
+  }
+  appendPushLog_(ctx, sent.entry);
+}
+
+/**
+ * 결제 알림을 먼저 보낸다 (사용자 결정 2026-12-18: 「알림 먼저 보내게 해」). ingest가 잠금 안에서
+ * 같은 원문 확인과 문자 읽기를 끝낸 뒤, 시트에 쓰기 전에 부른다. 보내지 않으면 null.
+ * 알림 문구와 push_log는 기록을 쓴 뒤 pushAfterSave_가 남긴다. 폰의 되묻기는 같은 잠금을 기다리므로 그 뒤에 받아 간다.
+ */
+function pushBeforeSave_(ctx, tx) {
+  if (!isPushPayment_(tx) || pushDeferred_(ctx)) return null;
+  if (!ctx.vapid || !ctx.http) return null;
+  var subs = pushSubs_(ctx.repo);
+  if (!subs.length) return null;
+  var note = { id: ulid_(ctx.now()), kind: 'payment', at: ctx.now(), shown: false, tx_id: tx.id };
+  var info = pushInfo_(ctx, note, pushSnap_(tx));
+  return { note: note, info: info, sent: sendToSubs_(ctx, subs, info) };
+}
+
+/** 기록을 쓴 뒤: 알림 문구(암호화로 다 갔으면 받아 감)와 결과를 남긴다. saveError면 기록을 못 쓴 것. */
+function pushAfterSave_(ctx, pushed, saveError) {
+  if (saveError) {
+    pushed.sent.entry.save_error = String(saveError && saveError.message || saveError).slice(0, 80);
+  } else {
+    var notes = readJsonSetting_(ctx.repo, 'push_notes', []);
+    if (!Array.isArray(notes)) notes = [];
+    if (pushed.sent.allEnc) { pushed.note.shown = true; pushed.note.via = 'push'; }
+    notes.push(pushed.note);
+    writeJsonSetting_(ctx, 'push_notes', notes.slice(-PUSH_NOTES_MAX_));
+  }
+  savePushResult_(ctx, pushed.info, pushed.sent, false);
 }
 
 /** 무엇에 대한 알림인지와 누르면 열 주소. */
@@ -502,7 +540,7 @@ function pushMorningDue_(ctx) {
   return h >= PUSH_MORNING_HOUR_ && h < PUSH_MORNING_LAST_HOUR_;
 }
 
-/** 문자 기록을 저장한 뒤 부른다. */
+/** 문자 기록을 저장한 뒤 알림을 건다 (ingest는 pushBeforeSave_로 먼저 보낸다. 시험과 다른 곳에서 쓸 때를 위해 둔다). */
 function onIngestedForPush_(ctx, tx) {
   if (!isPushPayment_(tx) || pushDeferred_(ctx)) return;
   queuePush_(ctx, 'payment', { tx_id: tx.id }, pushSnap_(tx));
