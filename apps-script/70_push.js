@@ -38,9 +38,9 @@ var PUSH_JWT_TTL_SEC_ = 60 * 60;
 var PUSH_MORNING_HOUR_ = 6;
 // 묶음을 보내는 마지막 시각. 이 뒤에는 밤사이 알림을 보내지 않는다.
 var PUSH_MORNING_LAST_HOUR_ = 12;
-// 내용을 암호화해 담을지 (FR-I13). 12-18 13:12 암호화 결제 알림이 201로 갔는데 폰에 뜨지 않아 원인을 찾을 때까지 끈다.
-// 끄면 예전처럼 내용 없는 푸시를 보내고 서비스 워커가 push_note로 문구를 받아 온다. ctx.pushEncrypt로 바꿀 수 있다(시험용).
-var PUSH_ENCRYPT_ = false;
+// 내용을 암호화해 담을지 (FR-I13). 12-18 13:12 알림이 안 떠 잠시 껐다가 워커 v55에서 뜨는 것을 확인하고 다시 켬 (사용자 결정 「다시 켜」).
+// 끄면 내용 없는 푸시를 보내고 서비스 워커가 push_note로 문구를 받아 온다. ctx.pushEncrypt로 바꿀 수 있다(시험용).
+var PUSH_ENCRYPT_ = true;
 // 시험 알림은 암호화해 보낸다. 결제 알림을 건드리지 않고 폰 쪽을 가려 보려고 (2026-12-18).
 var PUSH_ENCRYPT_TEST_ = true;
 var PUSH_SUBJECT_ = 'https://rgtuu.github.io/iyu-gagyebu/';

@@ -575,10 +575,9 @@ test('Apps Script가 바이트 본문을 못 보내 예외가 나도 본문 없�
   assert.match(log.sent[0].enc_error, /Invalid argument/);
 });
 
-test('암호화 스위치: 기본값(꺼짐)이면 키가 있어도 내용 없는 푸시를 보내고 폰이 되묻는다', () => {
+test('암호화 스위치: 끄면 키가 있어도 내용 없는 푸시를 보내고 폰이 되묻는다', () => {
   const env = pushEnv('2026-12-18T09:00:00+09:00');
-  delete env.ctx.pushEncrypt;
-  assert.equal(env.core.PUSH_ENCRYPT_, false);
+  env.ctx.pushEncrypt = false;
   env.w({ action: 'push_subscribe', endpoint: APPLE, keys: phoneKeys().keys });
   env.ingestAt('2026-12-18T09:10:00+09:00', hana('12/18 09:10', '4,500', '스타벅스'));
   assert.equal(env.sent.length, 1);
@@ -606,15 +605,16 @@ test('push_probe: 보고 토큰으로만, 시험 키로 암호화한 본문을 �
   assert.equal(env.post({ token: report, action: 'push_probe', keys: { p256dh: 'x', auth: 'y' } }).error, 'bad_keys');
 });
 
-test('시험 알림만 암호화 (결제 알림은 내용 없이), push_ack는 쓰기 토큰으로 push_log에 남는다', () => {
+test('기본값: 시험 알림과 결제 알림 모두 암호화 (사용자 결정 「다시 켜」), push_ack는 쓰기 토큰으로 push_log에 남는다', () => {
   const env = pushEnv('2026-12-18T16:00:00+09:00');
   delete env.ctx.pushEncrypt;
+  assert.equal(env.core.PUSH_ENCRYPT_, true);
   const phone = phoneKeys();
   env.w({ action: 'push_subscribe', endpoint: APPLE, keys: phone.keys });
   env.w({ action: 'push_test' });
   assert.equal(decryptPush(env.sent[0].opts.payload, phone).data.k, 'test');
   env.ingestAt('2026-12-18T16:10:00+09:00', hana('12/18 16:10', '4,500', '스타벅스'));
-  assert.equal(env.sent[1].opts.payload, '');
+  assert.equal(decryptPush(env.sent[1].opts.payload, phone).data.k, 'payment');
   const a = env.w({ action: 'push_ack', note_id: 'N1', path: 'enc', ver: 'v55', ms: 120, len: 300, err: '' });
   assert.equal(a.ok, true);
   const last = plainLast(env.core.readJsonSetting_(env.repo, 'push_log', []));
