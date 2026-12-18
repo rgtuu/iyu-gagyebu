@@ -24,6 +24,7 @@ function pushEnv(startIso, httpCode = 201) {
   env.ctx.http = (url, opts) => { env.sent.push({ url, opts }); return { code: env.httpCode, body: '' }; };
   env.httpCode = httpCode;
   env.ctx.after = (fn) => env.jobs.push(fn);
+  env.ctx.pushEncrypt = true; // 암호화 시험용 (서버 기본값은 PUSH_ENCRYPT_)
   env.runJobs = () => { const j = env.jobs.splice(0); j.forEach((f) => f()); };
   env.store = store;
   env.w = (body) => env.post({ token: env.tokens.write, ...body });
@@ -572,4 +573,17 @@ test('Apps Script가 바이트 본문을 못 보내 예외가 나도 본문 없�
   assert.equal(log.sent[0].status, 201);
   assert.equal(log.sent[0].enc, false);
   assert.match(log.sent[0].enc_error, /Invalid argument/);
+});
+
+test('암호화 스위치: 기본값(꺼짐)이면 키가 있어도 내용 없는 푸시를 보내고 폰이 되묻는다', () => {
+  const env = pushEnv('2026-12-18T09:00:00+09:00');
+  delete env.ctx.pushEncrypt;
+  assert.equal(env.core.PUSH_ENCRYPT_, false);
+  env.w({ action: 'push_subscribe', endpoint: APPLE, keys: phoneKeys().keys });
+  env.ingestAt('2026-12-18T09:10:00+09:00', hana('12/18 09:10', '4,500', '스타벅스'));
+  assert.equal(env.sent.length, 1);
+  assert.equal(env.sent[0].opts.payload, '');
+  assert.equal(env.sent[0].opts.headers['Content-Encoding'], undefined);
+  assert.equal(plainLast(env.core.readJsonSetting_(env.repo, 'push_log', [])).sent[0].enc, false);
+  assert.equal(env.w({ action: 'push_note' }).note.text, '작성이 필요한 지출이 있습니다.');
 });

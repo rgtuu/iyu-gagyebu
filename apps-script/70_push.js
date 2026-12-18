@@ -38,6 +38,9 @@ var PUSH_JWT_TTL_SEC_ = 60 * 60;
 var PUSH_MORNING_HOUR_ = 6;
 // 묶음을 보내는 마지막 시각. 이 뒤에는 밤사이 알림을 보내지 않는다.
 var PUSH_MORNING_LAST_HOUR_ = 12;
+// 내용을 암호화해 담을지 (FR-I13). 12-18 13:12 암호화 결제 알림이 201로 갔는데 폰에 뜨지 않아 원인을 찾을 때까지 끈다.
+// 끄면 예전처럼 내용 없는 푸시를 보내고 서비스 워커가 push_note로 문구를 받아 온다. ctx.pushEncrypt로 바꿀 수 있다(시험용).
+var PUSH_ENCRYPT_ = false;
 var PUSH_SUBJECT_ = 'https://rgtuu.github.io/iyu-gagyebu/';
 // 서버가 요청을 보내는 곳이라 알려진 푸시 서비스만 받는다.
 var PUSH_HOSTS_ = [/^web\.push\.apple\.com$/, /^fcm\.googleapis\.com$/, /^updates\.push\.services\.mozilla\.com$/, /^[a-z0-9-]+\.notify\.windows\.com$/];
@@ -366,7 +369,8 @@ function pushEncRejected_(code) {
  */
 function pushSendSub_(ctx, s, info) {
   var body = null, encMs = null, encError = '';
-  if (info && info.content && s.p256dh && s.auth) {
+  var encOn = ctx.pushEncrypt !== undefined ? !!ctx.pushEncrypt : PUSH_ENCRYPT_;
+  if (encOn && info && info.content && s.p256dh && s.auth) {
     var t0 = Date.now();
     try {
       body = encryptPushPayload_(s.p256dh, s.auth, info.content);
