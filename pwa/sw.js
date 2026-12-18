@@ -3,7 +3,7 @@
 // 푸시: 서버가 문구를 암호화해 담아 보내면 바로 띄우고, 내용이 없으면 push_note로 문구와 열 주소를 받아 띄운다.
 // 파일을 고치면 VERSION을 올린다.
 
-const VERSION = 'v54';
+const VERSION = 'v55';
 const CACHE = 'iyu-gagyebu-' + VERSION;
 const FILES = [
   './', './index.html', './app.css', './manifest.webmanifest',
@@ -148,9 +148,14 @@ function showNote(text, id, url) {
 }
 
 /** 서버가 암호화해 담아 보낸 내용 (브라우저가 풀어 준다). 형식이 다르면 null이고 예전처럼 되묻는다. */
-function pushData(e) {
+/** 푸시 내용을 글자로. push 이벤트 안에서 기다리기 전에 바로 부른다 (기다린 뒤에는 내용이 비는 브라우저가 있어서). */
+function readPushText(e) {
+  try { return e && e.data ? e.data.text() : null; } catch (err) { return null; }
+}
+
+function pushData(raw) {
   try {
-    const d = e && e.data ? e.data.json() : null;
+    const d = raw ? JSON.parse(raw) : null;
     return d && d.v === 1 && typeof d.t === 'string' && d.t && typeof d.u === 'string' ? d : null;
   } catch (err) { return null; }
 }
@@ -170,14 +175,14 @@ async function putPushTx(tx) {
 // 기본 문구를 먼저 띄우고 바꾸면 알림이 두 건 남는다. 15초 안에 못 받으면 기본 문구로 띄운다.
 const NOTE_WAIT_MS = 15000;
 
-async function onPush(e) {
+async function onPush(raw) {
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  const d = pushData(e);
+  const d = pushData(raw);
   if (d) {
     // 내용이 담겨 왔으면 되묻지 않고 바로 띄운다 (2026-12-18).
-    try { await putPushTx(d.tx); } catch (err) { /* 사본이 없으면 기록 화면이 서버에서 받는다 */ }
     await showNote(d.t.slice(0, 80), id, safeUrl(d.u));
-    return;
+    try { await putPushTx(d.tx); } catch (err) { /* 사본이 없으면 기록 화면이 서버에서 받는다 */ }
+    return { path: 'enc', note: typeof d.id === 'string' ? d.id : '' };
   }
   let timer;
   const note = await Promise.race([
@@ -190,6 +195,22 @@ async function onPush(e) {
   // 주소는 알림 데이터에도 담는다. 저장이 실패해도 알림은 띄운다.
   await putNoteUrl(id, url).catch(() => null);
   await showNote(ok ? note.text : FALLBACK.text, id, url);
+  return { path: ok ? 'fetch' : 'fallback', note: ok && typeof note.id === 'string' ? note.id : '' };
+}
+
+/** 알림을 띄운 뒤 무엇을 띄웠는지 서버 push_log에 알린다 (2026-12-18, 폰에서 멈춘 곳을 가리려고). 실패해도 그만. */
+async function sendAck(body) {
+  const cfg = await readConfig();
+  if (!cfg || !cfg.url || !cfg.token) return;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    await fetch(cfg.url, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ ...body, action: 'push_ack', token: cfg.token, ver: VERSION }),
+      signal: ctrl.signal, redirect: 'follow', cache: 'no-store',
+    });
+  } finally { clearTimeout(timer); }
 }
 
 async function setBusy(on) {
@@ -201,20 +222,26 @@ async function setBusy(on) {
 }
 
 // 푸시를 받으면 무슨 일이 있어도 알림 하나는 띄운다 (iPhone은 띄우지 않은 푸시가 이어지면 구독을 끊는다).
-async function handlePush(e) {
+async function handlePush(raw) {
+  const t0 = Date.now();
+  let ack;
   await setBusy(true);
   try {
-    await onPush(e);
+    const r = await onPush(raw);
+    ack = { path: r.path, note_id: r.note, ms: Date.now() - t0, len: raw ? raw.length : 0 };
   } catch (err) {
     const id = 'x' + Date.now().toString(36);
     await self.registration.showNotification(FALLBACK.text, { icon: './icons/icon-192.png', tag: 'gb-' + id, data: { id, url: FALLBACK.url } }).catch(() => null);
+    ack = { path: 'error', ms: Date.now() - t0, len: raw ? raw.length : 0, err: String(err && err.message || err).slice(0, 80) };
   } finally {
     await setBusy(false);
   }
+  await sendAck(ack).catch(() => null);
 }
 
 self.addEventListener('push', (e) => {
-  e.waitUntil(handlePush(e));
+  const raw = readPushText(e); // 기다리기 전에 읽는다
+  e.waitUntil(handlePush(raw));
 });
 
 /** 누른 알림의 주소. 주소를 받아 오기 전에 눌렀으면 잠깐 기다린다. */

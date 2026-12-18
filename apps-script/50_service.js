@@ -51,7 +51,8 @@ function actions_() {
     push_test: { need: 'write', run: actionPushTest_ },
     push_note: { need: 'write', run: actionPushNote_ },
     push_log: { need: 'report', run: actionPushLog_ },
-    push_probe: { need: 'report', run: actionPushProbe_ }
+    push_probe: { need: 'report', run: actionPushProbe_ },
+    push_ack: { need: 'write', run: actionPushAck_ }
   };
 }
 

@@ -36,6 +36,8 @@ function makeSw(noteResponse, opts = {}) {
   const ctx = {
     self, caches: { open: async () => cache, keys: async () => [], delete: async () => true },
     fetch: async (url, init) => {
+      const b = JSON.parse(init.body);
+      if (b.action === 'push_ack') { (calls.acks = calls.acks || []).push(b); return { json: async () => ({ ok: true }) }; }
       calls.n += 1;
       await fetchGate;
       if (opts.delays) {
@@ -53,7 +55,8 @@ function makeSw(noteResponse, opts = {}) {
     URL, AbortController, setTimeout: opts.fast ? (f, ms) => setTimeout(f, Math.min(ms, 20)) : opts.scale ? (f, ms) => setTimeout(f, ms / opts.scale) : setTimeout, clearTimeout, console, Date, Math, JSON, Promise,
   };
   vm.runInNewContext(src, ctx);
-  const fire = async (type, ev) => { let p; listeners[type]({ ...ev, waitUntil(x) { p = x; } }); await p; };
+  // 이벤트의 getter(data)를 살려 둔다 (펼쳐 복사하면 그 자리에서 읽혀 버림).
+  const fire = async (type, ev) => { let p; const e = Object.create(ev || {}); e.waitUntil = (x) => { p = x; }; listeners[type](e); await p; };
   return { shown, closed, opened, posted, store, fire, calls };
 }
 
@@ -153,7 +156,7 @@ test('15초 안에 답이 없으면 끊고 다시 부르지 않고 기본 문구
 test('내용이 담겨 온 푸시: 서버에 묻지 않고 바로 띄우고 기록 사본을 둔다 (2026-12-18)', async () => {
   const sw = makeSw({ ok: true, note: { text: '되묻기 문구', url: '#/' } });
   const data = { v: 1, id: 'N1', k: 'payment', t: '작성이 필요한 지출이 있습니다.', u: '#/r/AB12?push=1', tx: { id: 'AB12', kind: 'PAYMENT', amount: -4500 } };
-  await sw.fire('push', { data: { json: () => data } });
+  await sw.fire('push', { data: { text: () => JSON.stringify(data) } });
   assert.equal(sw.calls.n, 0, '되묻지 않는다');
   assert.equal(sw.shown.length, 1);
   assert.equal(sw.shown[0].text, '작성이 필요한 지출이 있습니다.');
@@ -163,7 +166,7 @@ test('내용이 담겨 온 푸시: 서버에 묻지 않고 바로 띄우고 기�
 });
 
 test('내용이 깨졌거나 형식이 다르면 예전처럼 서버에 묻는다', async () => {
-  for (const ev of [{ data: { json: () => { throw new Error('bad'); } } }, { data: { json: () => ({ t: 'x' }) } }, { data: null }]) {
+  for (const ev of [{ data: { text: () => { throw new Error('bad'); } } }, { data: { text: () => 'not json' } }, { data: { text: () => JSON.stringify({ t: 'x' }) } }, { data: null }]) {
     const sw = makeSw({ ok: true, note: { text: '밤사이 작성이 필요한 지출이 1건 있습니다.', url: '#/r/AB12?chain=1' } });
     await sw.fire('push', ev);
     assert.equal(sw.calls.n, 1);
@@ -173,7 +176,7 @@ test('내용이 깨졌거나 형식이 다르면 예전처럼 서버에 묻는�
 
 test('담겨 온 열 주소가 앱 밖이면 첫 화면을 연다', async () => {
   const sw = makeSw(null);
-  await sw.fire('push', { data: { json: () => ({ v: 1, t: '작성이 필요한 지출이 있습니다.', u: 'https://evil.test/' }) } });
+  await sw.fire('push', { data: { text: () => JSON.stringify({ v: 1, t: '작성이 필요한 지출이 있습니다.', u: 'https://evil.test/' }) } });
   await sw.fire('notificationclick', { notification: { close() {}, data: sw.shown[0].data } });
   assert.deepEqual(sw.opened, ['https://x.test/app/#/']);
 });
@@ -212,4 +215,23 @@ test('새 워커는 이전 워커가 푸시를 처리하는 동안 넘겨받지 
   sw2.store.set('https://x.test/app/__gb_busy__', JSON.stringify({ at: Date.now() - 60000 }));
   await sw2.fire('install', {});
   assert.equal(sw2.calls.skipped, 1);
+});
+
+test('내용은 push 이벤트 안에서 바로 읽는다 (기다린 뒤 내용이 비는 브라우저 대비)', async () => {
+  const sw = makeSw({ ok: true, note: null });
+  const data = { v: 1, id: 'N9', k: 'test', t: '알림이 켜졌습니다.', u: '#/' };
+  let alive = true;
+  const ev = { get data() { return alive ? { text: () => JSON.stringify(data), json: () => data } : null; } };
+  queueMicrotask(() => { alive = false; });
+  await sw.fire('push', ev);
+  assert.equal(sw.calls.n, 0, '되묻지 않음');
+  assert.equal(sw.shown[0].text, '알림이 켜졌습니다.');
+});
+
+test('띄운 뒤 서버에 무엇을 띄웠는지 알린다 (push_ack)', async () => {
+  const sw = makeSw({ ok: true, note: { id: 'N2', text: '밤사이 작성이 필요한 지출이 1건 있습니다.', url: '#/r/AB12?chain=1' } });
+  await sw.fire('push', { data: { text: () => JSON.stringify({ v: 1, id: 'N1', t: '알림이 켜졌습니다.', u: '#/' }) } });
+  await sw.fire('push', {});
+  assert.deepEqual(sw.calls.acks.map((a) => [a.path, a.note_id, a.ver, a.token]), [['enc', 'N1', 'v55', 't'], ['fetch', 'N2', 'v55', 't']]);
+  assert.equal(sw.shown.length, 2);
 });

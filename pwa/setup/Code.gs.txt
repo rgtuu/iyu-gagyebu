@@ -771,7 +771,8 @@ function actions_() {
     push_test: { need: 'write', run: actionPushTest_ },
     push_note: { need: 'write', run: actionPushNote_ },
     push_log: { need: 'report', run: actionPushLog_ },
-    push_probe: { need: 'report', run: actionPushProbe_ }
+    push_probe: { need: 'report', run: actionPushProbe_ },
+    push_ack: { need: 'write', run: actionPushAck_ }
   };
 }
 
@@ -2561,6 +2562,8 @@ var PUSH_MORNING_LAST_HOUR_ = 12;
 // 내용을 암호화해 담을지 (FR-I13). 12-18 13:12 암호화 결제 알림이 201로 갔는데 폰에 뜨지 않아 원인을 찾을 때까지 끈다.
 // 끄면 예전처럼 내용 없는 푸시를 보내고 서비스 워커가 push_note로 문구를 받아 온다. ctx.pushEncrypt로 바꿀 수 있다(시험용).
 var PUSH_ENCRYPT_ = false;
+// 시험 알림은 암호화해 보낸다. 결제 알림을 건드리지 않고 폰 쪽을 가려 보려고 (2026-12-18).
+var PUSH_ENCRYPT_TEST_ = true;
 var PUSH_SUBJECT_ = 'https://rgtuu.github.io/iyu-gagyebu/';
 // 서버가 요청을 보내는 곳이라 알려진 푸시 서비스만 받는다.
 var PUSH_HOSTS_ = [/^web\.push\.apple\.com$/, /^fcm\.googleapis\.com$/, /^updates\.push\.services\.mozilla\.com$/, /^[a-z0-9-]+\.notify\.windows\.com$/];
@@ -2889,7 +2892,7 @@ function pushEncRejected_(code) {
  */
 function pushSendSub_(ctx, s, info) {
   var body = null, encMs = null, encError = '';
-  var encOn = ctx.pushEncrypt !== undefined ? !!ctx.pushEncrypt : PUSH_ENCRYPT_;
+  var encOn = ctx.pushEncrypt !== undefined ? !!ctx.pushEncrypt : (PUSH_ENCRYPT_ || (PUSH_ENCRYPT_TEST_ && info && info.kind === 'test'));
   if (encOn && info && info.content && s.p256dh && s.auth) {
     var t0 = Date.now();
     try {
@@ -3284,6 +3287,16 @@ function actionPushProbe_(req, ctx) {
     return { mode: mode, code: r.code, echo: String(r.body || '').slice(0, 6000) };
   });
   return { ok: true, len: body.length, results: results };
+}
+
+/** push_ack (쓰기): 서비스 워커가 알림을 띄운 뒤 알린다. { note_id, path(enc|fetch|fallback|error), ver, ms, len, err } */
+function actionPushAck_(req, ctx) {
+  var s = function (v, n) { return typeof v === 'string' ? v.slice(0, n) : ''; };
+  var num = function (v) { var x = Number(v); return isFinite(x) ? Math.max(0, Math.min(x, 600000)) : 0; };
+  var entry = { at: kstIso_(ctx.now(), true), kind: 'ack', note_id: s(req.note_id, 40), path: s(req.path, 12), ver: s(req.ver, 8), ms: num(req.ms), len: num(req.len) };
+  if (req.err) entry.err = s(req.err, 80);
+  appendPushLog_(ctx, entry);
+  return { ok: true };
 }
 
 // ===== 72_push_crypto.js =====

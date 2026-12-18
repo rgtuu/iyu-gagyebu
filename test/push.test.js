@@ -605,3 +605,19 @@ test('push_probe: 보고 토큰으로만, 시험 키로 암호화한 본문을 �
   assert.equal(decryptPush(got[0].opts.payload, phone).data.id, 'PROBE');
   assert.equal(env.post({ token: report, action: 'push_probe', keys: { p256dh: 'x', auth: 'y' } }).error, 'bad_keys');
 });
+
+test('시험 알림만 암호화 (결제 알림은 내용 없이), push_ack는 쓰기 토큰으로 push_log에 남는다', () => {
+  const env = pushEnv('2026-12-18T16:00:00+09:00');
+  delete env.ctx.pushEncrypt;
+  const phone = phoneKeys();
+  env.w({ action: 'push_subscribe', endpoint: APPLE, keys: phone.keys });
+  env.w({ action: 'push_test' });
+  assert.equal(decryptPush(env.sent[0].opts.payload, phone).data.k, 'test');
+  env.ingestAt('2026-12-18T16:10:00+09:00', hana('12/18 16:10', '4,500', '스타벅스'));
+  assert.equal(env.sent[1].opts.payload, '');
+  const a = env.w({ action: 'push_ack', note_id: 'N1', path: 'enc', ver: 'v55', ms: 120, len: 300, err: '' });
+  assert.equal(a.ok, true);
+  const last = plainLast(env.core.readJsonSetting_(env.repo, 'push_log', []));
+  assert.deepEqual([last.kind, last.note_id, last.path, last.ver, last.ms, last.len], ['ack', 'N1', 'enc', 'v55', 120, 300]);
+  assert.equal(env.post({ token: env.tokens.read, action: 'push_ack', path: 'enc' }).error, 'forbidden');
+});
