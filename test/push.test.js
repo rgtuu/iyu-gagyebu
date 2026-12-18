@@ -587,3 +587,21 @@ test('암호화 스위치: 기본값(꺼짐)이면 키가 있어도 내용 없�
   assert.equal(plainLast(env.core.readJsonSetting_(env.repo, 'push_log', [])).sent[0].enc, false);
   assert.equal(env.w({ action: 'push_note' }).note.text, '작성이 필요한 지출이 있습니다.');
 });
+
+test('push_probe: 보고 토큰으로만, 시험 키로 암호화한 본문을 두 방식으로 보내고 Node가 푼다', () => {
+  const env = pushEnv('2026-12-18T13:00:00+09:00');
+  const phone = phoneKeys();
+  const got = [];
+  env.ctx.http = (url, opts) => { got.push({ url, opts }); return { code: 200, body: '{"data":"x"}' }; };
+  assert.equal(env.post({ token: env.tokens.read, action: 'push_probe', keys: phone.keys }).error, 'forbidden');
+  const report = env.w({ action: 'report_token' }).token;
+  const r = env.post({ token: report, action: 'push_probe', keys: phone.keys });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.results.map((x) => x.mode), ['blob', 'array']);
+  assert.equal(got.length, 2);
+  assert.equal(got[0].url, 'https://httpbin.org/anything');
+  assert.equal(got[0].opts.headers.Authorization, undefined, '서명은 보내지 않음');
+  assert.equal(got[1].opts.rawArray, true);
+  assert.equal(decryptPush(got[0].opts.payload, phone).data.id, 'PROBE');
+  assert.equal(env.post({ token: report, action: 'push_probe', keys: { p256dh: 'x', auth: 'y' } }).error, 'bad_keys');
+});

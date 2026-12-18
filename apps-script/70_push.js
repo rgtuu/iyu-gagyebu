@@ -501,6 +501,8 @@ function pushAfterSave_(ctx, pushed, saveError) {
     notes.push(pushed.note);
     writeJsonSetting_(ctx, 'push_notes', notes.slice(-PUSH_NOTES_MAX_));
   }
+  // 요청이 서버에 닿고 시트 일을 다 끝내기까지 (단축어가 기다리는 서버 쪽 시간, 이 뒤로는 로그 한 줄과 응답만 남음)
+  if (ctx.started) pushed.sent.entry.saved_ms = Date.now() - ctx.started;
   savePushResult_(ctx, pushed.info, pushed.sent, false);
 }
 
@@ -735,4 +737,31 @@ function actionPushNote_(req, ctx) {
     pick = notes[notes.length - 1];
   }
   return { ok: true, note: noteOut_(pick) };
+}
+
+// ---- 암호화 본문 점검 (2026-12-18) ----
+
+var PUSH_PROBE_URL_ = 'https://httpbin.org/anything';
+
+/**
+ * push_probe (보고 토큰): 집 PC가 만든 시험용 키로 꾸민 본문을 암호화해 되돌려 주는 서비스(httpbin)로 보낸다.
+ * Apps Script가 실제로 보낸 바이트를 PC가 받아 풀어 본다. Blob으로 넘길 때와 바이트 배열로 넘길 때를 둘 다 보낸다.
+ * 사용자 기록과 구독 주소와 서명은 담지 않는다.
+ */
+function actionPushProbe_(req, ctx) {
+  if (!ctx.http) return fail_('push_unavailable');
+  var keys = pushKeysOk_(req.keys);
+  if (!keys) return fail_('bad_keys');
+  var text = JSON.stringify({ v: 1, id: 'PROBE', k: 'payment', t: '작성이 필요한 지출이 있습니다.', u: '#/r/PROBE?push=1',
+    tx: { id: 'PROBE', merchant: '시험가맹점', amount: -4500, amount_parsed: 4500, kind: 'PAYMENT', source: 'HANA_BANK', status: 'PENDING_REASON', occurred_at: '2026-12-18T00:00:00+09:00' } });
+  var body = encryptPushPayload_(keys.p256dh, keys.auth, text);
+  var results = ['blob', 'array'].map(function (mode) {
+    var r = ctx.http(PUSH_PROBE_URL_, {
+      method: 'post',
+      headers: { 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: '60' },
+      payload: body, rawArray: mode === 'array'
+    });
+    return { mode: mode, code: r.code, echo: String(r.body || '').slice(0, 6000) };
+  });
+  return { ok: true, len: body.length, results: results };
 }

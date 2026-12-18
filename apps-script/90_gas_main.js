@@ -240,7 +240,9 @@ function buildCtx_() {
       o.headers = headers;
       if (Array.isArray(opts.payload)) {
         // 암호화한 푸시 본문: 바이트 그대로 가도록 Blob으로 넘긴다 (Apps Script 바이트는 -128~127).
-        o.payload = Utilities.newBlob(toSignedBytes_(opts.payload), o.contentType || 'application/octet-stream');
+        // rawArray: 점검(push_probe)용으로 v15처럼 바이트 배열을 그대로 넘긴다.
+        o.payload = opts.rawArray ? toSignedBytes_(opts.payload)
+          : Utilities.newBlob(toSignedBytes_(opts.payload), o.contentType || 'application/octet-stream');
       } else {
         o.payload = opts.payload;
       }
