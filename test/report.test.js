@@ -182,10 +182,10 @@ test('홈 합계: 정산된 지출은 세지 않고 정산 입금은 빼지 않�
   assert.deepEqual(s, { today: 29000, week: 34000, month: 34000 }, '정산 입금은 빼지 않음');
   env.post({ token: w, action: 'update', id: card.id, category_id: '정산' });
   s = env.post({ token: w, action: 'list' }).summary;
-  assert.deepEqual(s, { today: 20000, week: 25000, month: 25000 }, '정산된 지출은 처음부터 세지 않음');
+  assert.deepEqual(s, { today: 21000, week: 26000, month: 26000 }, '정산된 지출 9,000원에서 입금 8,000원을 뺀 차액 1,000원만 셈');
   assert.equal(call('report_save', { text: '보고', settlements: [{ deposit_id: claude.id, category_id: 'food' }] }).ok, true);
   s = env.post({ token: w, action: 'list' }).summary;
-  assert.deepEqual(s, { today: 20000, week: 25000, month: 25000 }, 'Claude 정산 입금도 빼지 않음');
+  assert.deepEqual(s, { today: 21000, week: 26000, month: 26000 }, 'Claude 정산 입금은 빼지 않음');
 });
 
 test('홈 합계: reports 탭을 못 읽어도 list는 멈추지 않음', () => {
@@ -333,4 +333,59 @@ test('의료 (FR-R44): 병원과 약국 문자는 들어올 때 의료, 가게 �
   assert.equal(r.results[0].result, 'set');
   const after = env.repo.allTransactions().find((x) => x.id === empty.id);
   assert.deepEqual([after.category_id, after.reason], ['medical', '약국 / 감기약']);
+});
+
+test('정산 차액 (FR-R45, 「차액은 지출로 둠」): 가까운 정산 입금을 빼고 남은 만큼 소비', () => {
+  const { env, w, make, call } = setup();
+  const settle = (t) => env.post({ token: w, action: 'update', id: t.id, category_id: '정산' });
+  // 12-18처럼 입금(11:32)이 결제(11:37)보다 먼저
+  const dep = make(133800, '2026-12-18T11:32:00+09:00', { kind: 'DEPOSIT' });
+  const card = make(141200, '2026-12-18T11:37:00+09:00', { merchant: '삼성카드', reason: '법카 사용분 빠져나감' });
+  settle(dep);
+  assert.equal(env.post({ token: w, action: 'list' }).summary.week, 141200, '결제를 정산하기 전에는 전부 셈');
+  settle(card);
+  assert.equal(env.post({ token: w, action: 'list' }).summary.week, 7400, '차액 7,400원');
+  // 더치페이: 결제 40,000원에 친구 입금 두 건 (사흘 뒤까지)
+  const dinner = make(40000, '2026-12-15T19:00:00+09:00', { merchant: '고기집', reason: '회식' });
+  settle(make(15000, '2026-12-15T21:00:00+09:00', { kind: 'DEPOSIT' }));
+  settle(make(15000, '2026-12-17T09:00:00+09:00', { kind: 'DEPOSIT' }));
+  settle(dinner);
+  // 붙은 입금이 없는 정산된 결제는 전부 빠짐, 7일 밖 입금은 붙지 않음
+  settle(make(9000, '2026-12-14T08:00:00+09:00', { merchant: '현금으로 받음' }));
+  settle(make(5000, '2026-12-01T10:00:00+09:00', { kind: 'DEPOSIT' }));
+  const s = env.post({ token: w, action: 'list' }).summary;
+  assert.equal(s.week, 7400 + 10000, '법카 차액 + 내 몫 10,000원');
+  assert.equal(s.month, 17400);
+  const m = env.post({ token: env.tokens.read, action: 'month' });
+  assert.equal(m.total, 17400);
+  assert.equal(m.days[17].out, 7400);
+  assert.equal(m.days[14].out, 10000);
+  assert.equal(m.days[13].out, 0, '입금이 없는 정산된 결제');
+  const row = m.transactions.find((t) => t.id === card.id);
+  assert.deepEqual([row.amount, row.settle_rest, row.reason], [141200, 7400, '법카 사용분 빠져나감'], '기록은 그대로');
+  assert.equal(m.by_category.reduce((a, c) => a + c.amount, 0), 17400, '막대도 같은 기준');
+  // 검색 합계와 주간 숫자
+  const q = env.post({ token: env.tokens.read, action: 'search', q: '삼성카드' });
+  assert.deepEqual([q.total, q.results[0].settle_rest], [7400, 7400]);
+  const g = call('report_get', { weeks: 1 });
+  assert.equal(g.weeks[0].total, 17400);
+  assert.equal(g.detail.spend, 17400);
+  assert.equal(g.detail.settled, 141200 - 7400 + 30000 + 9000);
+  assert.equal(g.detail.transactions.find((t) => t.id === card.id).settle_rest, 7400);
+  // 입금 정산을 풀면 붙은 입금이 없어 결제가 전부 빠짐
+  env.post({ token: w, action: 'update', id: dep.id, category_id: '' });
+  assert.equal(env.post({ token: w, action: 'list' }).summary.week, 10000);
+});
+
+test('정산 차액: 입금이 결제보다 크면 0, 정산된 결제가 여럿이면 남은 금액이 입금 이상인 결제에 붙임', () => {
+  const { env, w, make } = setup();
+  const settle = (t) => { env.post({ token: w, action: 'update', id: t.id, category_id: '정산' }); return t; };
+  settle(make(3000, '2026-12-19T23:00:00+09:00', { merchant: '택시' }));
+  settle(make(4000, '2026-12-20T09:00:00+09:00', { kind: 'DEPOSIT' }));
+  assert.equal(env.post({ token: w, action: 'list' }).summary.week, 0, '입금이 더 크면 차액 0');
+  // 작은 결제가 더 가까워도 큰 입금은 그 금액이 들어가는 결제에 붙는다
+  settle(make(50000, '2026-12-16T12:00:00+09:00', { merchant: '법카' }));
+  settle(make(2000, '2026-12-17T12:00:00+09:00', { merchant: '커피' }));
+  settle(make(48000, '2026-12-17T13:00:00+09:00', { kind: 'DEPOSIT' }));
+  assert.equal(env.post({ token: w, action: 'list' }).summary.week, 2000 + 0, '법카 차액 2,000원, 커피는 붙은 입금이 없어 빠짐');
 });

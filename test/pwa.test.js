@@ -385,7 +385,7 @@ test('보고 화면 파일이 서비스 워커 버전과 함께 올라감', () =
   const fs = require('node:fs');
   const root = path.join(__dirname, '..', 'pwa');
   const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-  assert.match(sw, /const VERSION = 'v56';/);
+  assert.match(sw, /const VERSION = 'v57';/);
   const rep = fs.readFileSync(path.join(root, 'js', 'report.js'), 'utf8');
   assert.ok(rep.includes('export async function renderReport'), '분석 화면 (FR-R31)');
   assert.ok(sw.includes("'./js/report.js'"), '보고 화면 파일도 오프라인 저장');
@@ -697,7 +697,7 @@ test('정산된 지출 줄과 달력 작은 금액 (FR-R45, FR-L16, 2026-12-18)'
   const fs = require('node:fs');
   const app = fs.readFileSync(path.join(__dirname, '..', 'pwa', 'js', 'app.js'), 'utf8');
   const rec = fs.readFileSync(path.join(__dirname, '..', 'pwa', 'js', 'record.js'), 'utf8');
-  assert.match(app, /settled \? '정산됨'/, '정산된 결제는 카테고리 대신 「정산됨」');
+  assert.match(app, /settled \? '정산됨' \+ \(t\.settle_rest > 0 \? ' \/ 차액 '/, '정산된 결제는 카테고리 대신 「정산됨」, 차액이 있으면 같이');
   assert.match(app, /TOPUP' \|\| settled \? ' moved-out'/, '금액은 충전처럼 흐리게');
   assert.match(rec, /t\.kind === 'PAYMENT' && has\('settle_pay'\)/, '결제 정산 버튼은 새 서버일 때만');
   // 달력 칸: 1,000원보다 작으면 원을 붙인다 (12-17 「+1」)
@@ -708,4 +708,14 @@ test('정산된 지출 줄과 달력 작은 금액 (FR-R45, FR-L16, 2026-12-18)'
   assert.equal(calWon(999), '999원');
   assert.equal(calWon(1000), '1,000');
   assert.equal(calWon(141200), '141,200');
+});
+
+test('기기 안 검색 합계: 정산된 결제는 빼고 차액만 (FR-R45)', async () => {
+  const { searchLocal } = await load('search.js');
+  const r = searchLocal([
+    { id: 'a', kind: 'PAYMENT', merchant: '삼성카드', amount: 141200, category_id: '정산', settle_rest: 7400, occurred_at: '2026-12-18T11:37:00+09:00' },
+    { id: 'b', kind: 'PAYMENT', merchant: '삼성카드', amount: 9000, category_id: '정산', occurred_at: '2026-12-17T11:37:00+09:00' },
+    { id: 'c', kind: 'PAYMENT', merchant: '삼성카드', amount: 1000, category_id: '', occurred_at: '2026-12-16T11:37:00+09:00' },
+  ], '삼성');
+  assert.equal(r.total, 8400);
 });

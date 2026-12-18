@@ -597,9 +597,10 @@ function txRow(t, now, failed, to) {
   // 입금에는 카테고리를 보이지 않는다: 정산인지 아닌지 목록에서 알 수 없게 한다 (사용자 결정 2026-12-15).
   // 담배를 나눈 결제는 「담배 4,800 / 식비 3,700」처럼 나눈 금액으로 (FR-R25, 2026-12-17).
   // 정산된 지출은 카테고리 대신 「정산됨」이고 금액은 흐리게 (FR-R45, 사용자 요청 2026-12-18).
+  // 돌려받은 돈을 빼고 남은 차액은 지출로 세고 「정산됨 / 차액 7,400」처럼 쓴다 (「차액은 지출로 둠」).
   const settled = isSettled(t) && t.kind === 'PAYMENT';
   const cat = t.kind === 'DEPOSIT' || t.kind === 'TRANSFER' ? ''
-    : settled ? '정산됨'
+    : settled ? '정산됨' + (t.settle_rest > 0 ? ' / 차액 ' + won(t.settle_rest).slice(1) : '')
     : Array.isArray(t.split) && t.split.length > 1 ? t.split.map((p) => catName(p.cat) + ' ' + won(p.amount).slice(1)).join(' / ')
       : catName(t.category_id && t.cat && t.cat !== 'none' ? t.cat : t.category_id); // 저장 칸이 있으면 서버가 정한 화면 카테고리 (편의점 커피는 카페)
   const sub = [t.merchant || src, cat, t.reason || memoAsReason ? '' : memo].filter(Boolean).join(' / ');

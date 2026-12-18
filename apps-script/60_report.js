@@ -230,7 +230,7 @@ function claudeSettledIds_(reports) {
 
 /**
  * 한 주의 숫자. all은 지우지 않은 기록 전체.
- * spend: 정산되지 않은 결제와 환불(음수) 합 (isSpend_와 같음). settled_user: 정산된 결제 합 (FR-R45).
+ * spend: 정산되지 않은 결제와 환불(음수)과 정산 차액의 합 (isSpend_와 같음). settled_user: 정산으로 빠진 금액 (FR-R45).
  * settled_claude: Claude가 찾은 정산 입금 합 (보여 주기만). total = spend (0 아래로는 내려가지 않음).
  * income: 들어온 돈 (정산으로 표시한 입금과 Claude 정산 입금은 뺌). 2026-12-18 전에는 정산 입금을 total에서 뺐다.
  */
@@ -238,10 +238,11 @@ function computeWeek_(all, startMs, env) {
   var endMs = startMs + 7 * DAY_MS_;
   var w = { week: weekId_(startMs), week_end: weekId_(endMs - DAY_MS_), spend: 0, settled_user: 0, settled_claude: 0, settled: 0, total: 0, income: 0, count: 0 };
   var byCat = {};
-  all.forEach(function (t) {
+  withSettleRests_(all).forEach(function (t) {
     var at = Date.parse(t.occurred_at);
     if (t.deleted || isNaN(at) || at < startMs || at >= endMs) return;
     var amount = Number(t.amount) || 0;
+    if (t.rest_of !== undefined) w.settled_user += t.rest_of - amount; // 차액은 아래에서 소비로 셈
     if (isSettledSpend_(t)) {
       w.settled_user += amount; // 정산된 지출 (FR-R45). 합계에서는 처음부터 빠진다.
     } else if (t.kind === 'PAYMENT' || t.kind === 'REFUND') {
@@ -553,13 +554,17 @@ function actionReportGet_(req, ctx) {
     var at = Date.parse(t.occurred_at);
     return !isNaN(at) && at >= startMs && at < endMs && t.kind !== 'TOPUP';
   }).sort(byOccurredDesc_);
+  var rest = {};
+  withSettleRests_(all).forEach(function (t) { if (t.rest_of !== undefined) rest[t.id] = t; });
   detail.transactions = weekTxs.map(function (t) {
     var extra = {};
-    if (isSpend_(t)) {
-      extra.cat = weekCategory_(t, env);
-      var parts = categoryParts_(t, extra.cat, env);
-      if (parts.length > 1) extra.split = parts; // FR-R25: 막대 목록에 나눈 금액으로 각각 나온다
+    var e = rest[t.id] || t; // 정산 차액 (FR-R45)
+    if (isSpend_(e)) {
+      extra.cat = weekCategory_(e, env);
+      var parts = categoryParts_(e, extra.cat, env);
+      if (parts.length > 1 || e !== t) extra.split = parts; // FR-R25: 막대 목록에 나눈 금액으로 각각 나온다
       else if (parts[0].cat !== extra.cat) extra.cat = parts[0].cat;
+      if (e !== t) extra.settle_rest = e.amount;
     }
     return reportTx_(t, extra);
   });

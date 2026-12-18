@@ -1150,6 +1150,66 @@ function isSettledSpend_(t) {
   return !t.deleted && t.kind === 'PAYMENT' && t.category_id === SETTLE_;
 }
 
+var SETTLE_PAIR_MS_ = 7 * DAY_MS_;
+
+/**
+ * 정산 차액 (FR-R45, 사용자 결정 2026-12-18 「차액은 지출로 둠」).
+ * 정산으로 표시한 입금을 큰 것부터 앞뒤 7일 안의 정산된 결제 하나에 붙인다. 고르는 순서는
+ * 남은 금액이 입금 이상인 결제, 그다음 입금보다 먼저 한 결제(돈은 보통 쓴 뒤에 돌려받음), 그다음 시각이 가까운 결제.
+ * 법카 입금은 그 결제에, 더치페이 입금은 그 밥값에 붙는다.
+ * 붙은 입금이 있고 결제 금액이 입금 합보다 크면 차액 -> { 결제 id: 차액 }. 붙은 입금이 없으면 결제는 전부 빠진다.
+ */
+function settleRests_(txs) {
+  var pays = txs.filter(isSettledSpend_);
+  if (!pays.length) return {};
+  var deps = txs.filter(function (d) { return isUserSettled_(d) && !isNaN(Date.parse(d.occurred_at)); })
+    .sort(function (a, b) { return (Number(b.amount) || 0) - (Number(a.amount) || 0) || Date.parse(a.occurred_at) - Date.parse(b.occurred_at); });
+  var got = {};
+  deps.forEach(function (d) {
+    var at = Date.parse(d.occurred_at);
+    var amount = Number(d.amount) || 0;
+    var best = null;
+    var bestKey = null;
+    pays.forEach(function (p) {
+      var gap = Math.abs(Date.parse(p.occurred_at) - at);
+      if (!(gap <= SETTLE_PAIR_MS_)) return;
+      var key = [(Number(p.amount) || 0) - (got[p.id] || 0) >= amount ? 0 : 1, Date.parse(p.occurred_at) <= at ? 0 : 1, gap];
+      if (!best || lessKey_(key, bestKey)) { best = p; bestKey = key; }
+    });
+    if (best) got[best.id] = (got[best.id] || 0) + amount;
+  });
+  var rest = {};
+  pays.forEach(function (p) {
+    if (got[p.id] === undefined) return;
+    var r = (Number(p.amount) || 0) - got[p.id];
+    if (r > 0) rest[p.id] = r;
+  });
+  return rest;
+}
+
+function lessKey_(a, b) {
+  for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i];
+  return false;
+}
+
+/**
+ * 합계용 기록 목록: 차액이 있는 정산된 결제를 차액만큼의 소비 기록(사본)으로 바꾼다. 기록은 고치지 않는다.
+ * 사본은 category_id가 비어 화면 규칙으로 카테고리를 정하고 rest_of에 원래 금액이 있다.
+ */
+function withSettleRests_(txs) {
+  var rest = settleRests_(txs);
+  if (!Object.keys(rest).length) return txs;
+  return txs.map(function (t) {
+    if (!rest[t.id]) return t;
+    var o = {};
+    Object.keys(t).forEach(function (k) { o[k] = t[k]; });
+    o.amount = rest[t.id];
+    o.category_id = '';
+    o.rest_of = Number(t.amount) || 0;
+    return o;
+  });
+}
+
 /** 「정산」을 쓸 수 있는 종류. */
 function settleKind_(kind) {
   return kind === 'DEPOSIT' || kind === 'PAYMENT';
@@ -1161,6 +1221,7 @@ function settleKind_(kind) {
  * claudeIds는 예전 호출과 맞추려고 받기만 한다.
  */
 function spendSummary_(txs, nowMs, claudeIds) {
+  txs = withSettleRests_(txs); // 정산 차액은 소비 (FR-R45)
   var p = kstParts_(nowMs);
   var dayStart = Date.UTC(p.y, p.mo - 1, p.d) - KST_OFFSET_MS_;
   var dow = new Date(dayStart + KST_OFFSET_MS_).getUTCDay(); // 0 = 일요일
@@ -1356,15 +1417,16 @@ function attachCategory_(t, o, env) {
 
 /**
  * [fromMs, toMs) 의 소비, 정산된 지출, 들어온 돈. total = max(0, 소비).
- * 소비(isSpend_)에는 정산된 결제가 없다. settled는 정산된 결제의 합으로 보여 주기만 한다 (FR-R45).
+ * 소비(isSpend_)에는 정산된 결제가 없고 정산 차액은 들어간다. settled는 정산으로 빠진 금액으로 보여 주기만 한다 (FR-R45).
  * 정산으로 표시한 입금은 들어온 돈에서 빠진다.
  */
 function rangeTotals_(all, fromMs, toMs, env) {
   var r = { spend: 0, settled: 0, income: 0, total: 0 };
-  all.forEach(function (t) {
+  withSettleRests_(all).forEach(function (t) {
     var at = Date.parse(t.occurred_at);
     if (isNaN(at) || at < fromMs || at >= toMs) return;
     var amount = Number(t.amount) || 0;
+    if (t.rest_of !== undefined) r.settled += t.rest_of - amount; // 차액은 소비, 나머지는 정산
     if (isSpend_(t)) r.spend += amount;
     else if (isSettledSpend_(t)) r.settled += amount;
     else if (t.kind === 'DEPOSIT' && !isUserSettled_(t) && !env.claudeIds[t.id]) r.income += amount;
@@ -1416,20 +1478,24 @@ function actionMonth_(req, ctx) {
   var byCat = {};
   var txs = [];
   var first = Infinity;
-  all.forEach(function (t) {
+  var view = withSettleRests_(all); // 같은 순서. 정산 차액은 차액만큼의 소비 (FR-R45)
+  all.forEach(function (t, i) {
     var at = Date.parse(t.occurred_at);
     if (isNaN(at)) return;
     if (at < first) first = at;
-    var amount = Number(t.amount) || 0;
-    if (at >= prevStart && at < startMs && isSpend_(t)) prevDays[Math.floor((at - prevStart) / DAY_MS_)] += amount;
+    var e = view[i];
+    var amount = Number(e.amount) || 0;
+    if (at >= prevStart && at < startMs && isSpend_(e)) prevDays[Math.floor((at - prevStart) / DAY_MS_)] += amount;
     if (at < startMs || at >= endMs) return;
     var day = days[Math.floor((at - startMs) / DAY_MS_)];
     var o = {};
     Object.keys(t).forEach(function (k) { o[k] = t[k]; });
-    if (isSpend_(t)) {
+    if (isSpend_(e)) {
       day.out += amount;
-      if (t.kind === 'PAYMENT' && amount > bigMin) day.big = true;
-      attachCategory_(t, o, env).forEach(function (p) { byCat[p.cat] = (byCat[p.cat] || 0) + p.amount; });
+      if (t.kind === 'PAYMENT' && e === t && amount > bigMin) day.big = true;
+      var parts = attachCategory_(e, o, env);
+      parts.forEach(function (p) { byCat[p.cat] = (byCat[p.cat] || 0) + p.amount; });
+      if (e !== t) { o.settle_rest = amount; o.split = parts; } // 분석 목록에 차액과 「전체」가 보인다
     } else if (t.kind === 'DEPOSIT' && !isUserSettled_(t) && !env.claudeIds[t.id]) {
       day['in'] += amount;
     }
@@ -1483,18 +1549,25 @@ function actionSearch_(req, ctx) {
   if (typeof req.q !== 'string') return fail_('bad_q');
   var q = searchNorm_(req.q);
   if (!q || req.q.length > SEARCH_Q_MAX_) return fail_('bad_q');
-  var hits = ctx.repo.allTransactions().filter(function (t) {
-    return !t.deleted && searchHay_(t).indexOf(q) >= 0;
+  var all = ctx.repo.allTransactions().filter(function (t) { return !t.deleted; });
+  var hits = all.filter(function (t) {
+    return searchHay_(t).indexOf(q) >= 0;
   }).sort(byOccurredDesc_);
   var total = 0;
-  hits.forEach(function (t) { if (isSpend_(t)) total += Number(t.amount) || 0; });
+  var rest = {};
+  withSettleRests_(all).forEach(function (t) { if (t.rest_of !== undefined) rest[t.id] = t; });
+  hits.forEach(function (t) { var e = rest[t.id] || t; if (isSpend_(e)) total += Number(e.amount) || 0; });
   var shown = hits.slice(0, SEARCH_SHOW_);
   var env = shown.length ? reportEnv_(ctx.repo) : null;
   // 기록 줄이 홈과 같은 카테고리를 보이게 화면 카테고리를 붙인다 (FR-L17, FR-R38).
   var results = shown.map(function (t) {
     var o = {};
     Object.keys(t).forEach(function (k) { o[k] = t[k]; });
-    if (isSpend_(t)) attachCategory_(t, o, env);
+    var e = rest[t.id] || t;
+    if (isSpend_(e)) {
+      var parts = attachCategory_(e, o, env);
+      if (e !== t) { o.settle_rest = e.amount; o.split = parts; }
+    }
     return o;
   });
   return { ok: true, q: req.q, count: hits.length, total: total, results: results };
@@ -1734,7 +1807,7 @@ function claudeSettledIds_(reports) {
 
 /**
  * 한 주의 숫자. all은 지우지 않은 기록 전체.
- * spend: 정산되지 않은 결제와 환불(음수) 합 (isSpend_와 같음). settled_user: 정산된 결제 합 (FR-R45).
+ * spend: 정산되지 않은 결제와 환불(음수)과 정산 차액의 합 (isSpend_와 같음). settled_user: 정산으로 빠진 금액 (FR-R45).
  * settled_claude: Claude가 찾은 정산 입금 합 (보여 주기만). total = spend (0 아래로는 내려가지 않음).
  * income: 들어온 돈 (정산으로 표시한 입금과 Claude 정산 입금은 뺌). 2026-12-18 전에는 정산 입금을 total에서 뺐다.
  */
@@ -1742,10 +1815,11 @@ function computeWeek_(all, startMs, env) {
   var endMs = startMs + 7 * DAY_MS_;
   var w = { week: weekId_(startMs), week_end: weekId_(endMs - DAY_MS_), spend: 0, settled_user: 0, settled_claude: 0, settled: 0, total: 0, income: 0, count: 0 };
   var byCat = {};
-  all.forEach(function (t) {
+  withSettleRests_(all).forEach(function (t) {
     var at = Date.parse(t.occurred_at);
     if (t.deleted || isNaN(at) || at < startMs || at >= endMs) return;
     var amount = Number(t.amount) || 0;
+    if (t.rest_of !== undefined) w.settled_user += t.rest_of - amount; // 차액은 아래에서 소비로 셈
     if (isSettledSpend_(t)) {
       w.settled_user += amount; // 정산된 지출 (FR-R45). 합계에서는 처음부터 빠진다.
     } else if (t.kind === 'PAYMENT' || t.kind === 'REFUND') {
@@ -2057,13 +2131,17 @@ function actionReportGet_(req, ctx) {
     var at = Date.parse(t.occurred_at);
     return !isNaN(at) && at >= startMs && at < endMs && t.kind !== 'TOPUP';
   }).sort(byOccurredDesc_);
+  var rest = {};
+  withSettleRests_(all).forEach(function (t) { if (t.rest_of !== undefined) rest[t.id] = t; });
   detail.transactions = weekTxs.map(function (t) {
     var extra = {};
-    if (isSpend_(t)) {
-      extra.cat = weekCategory_(t, env);
-      var parts = categoryParts_(t, extra.cat, env);
-      if (parts.length > 1) extra.split = parts; // FR-R25: 막대 목록에 나눈 금액으로 각각 나온다
+    var e = rest[t.id] || t; // 정산 차액 (FR-R45)
+    if (isSpend_(e)) {
+      extra.cat = weekCategory_(e, env);
+      var parts = categoryParts_(e, extra.cat, env);
+      if (parts.length > 1 || e !== t) extra.split = parts; // FR-R25: 막대 목록에 나눈 금액으로 각각 나온다
       else if (parts[0].cat !== extra.cat) extra.cat = parts[0].cat;
+      if (e !== t) extra.settle_rest = e.amount;
     }
     return reportTx_(t, extra);
   });

@@ -429,6 +429,66 @@ function isSettledSpend_(t) {
   return !t.deleted && t.kind === 'PAYMENT' && t.category_id === SETTLE_;
 }
 
+var SETTLE_PAIR_MS_ = 7 * DAY_MS_;
+
+/**
+ * 정산 차액 (FR-R45, 사용자 결정 2026-12-18 「차액은 지출로 둠」).
+ * 정산으로 표시한 입금을 큰 것부터 앞뒤 7일 안의 정산된 결제 하나에 붙인다. 고르는 순서는
+ * 남은 금액이 입금 이상인 결제, 그다음 입금보다 먼저 한 결제(돈은 보통 쓴 뒤에 돌려받음), 그다음 시각이 가까운 결제.
+ * 법카 입금은 그 결제에, 더치페이 입금은 그 밥값에 붙는다.
+ * 붙은 입금이 있고 결제 금액이 입금 합보다 크면 차액 -> { 결제 id: 차액 }. 붙은 입금이 없으면 결제는 전부 빠진다.
+ */
+function settleRests_(txs) {
+  var pays = txs.filter(isSettledSpend_);
+  if (!pays.length) return {};
+  var deps = txs.filter(function (d) { return isUserSettled_(d) && !isNaN(Date.parse(d.occurred_at)); })
+    .sort(function (a, b) { return (Number(b.amount) || 0) - (Number(a.amount) || 0) || Date.parse(a.occurred_at) - Date.parse(b.occurred_at); });
+  var got = {};
+  deps.forEach(function (d) {
+    var at = Date.parse(d.occurred_at);
+    var amount = Number(d.amount) || 0;
+    var best = null;
+    var bestKey = null;
+    pays.forEach(function (p) {
+      var gap = Math.abs(Date.parse(p.occurred_at) - at);
+      if (!(gap <= SETTLE_PAIR_MS_)) return;
+      var key = [(Number(p.amount) || 0) - (got[p.id] || 0) >= amount ? 0 : 1, Date.parse(p.occurred_at) <= at ? 0 : 1, gap];
+      if (!best || lessKey_(key, bestKey)) { best = p; bestKey = key; }
+    });
+    if (best) got[best.id] = (got[best.id] || 0) + amount;
+  });
+  var rest = {};
+  pays.forEach(function (p) {
+    if (got[p.id] === undefined) return;
+    var r = (Number(p.amount) || 0) - got[p.id];
+    if (r > 0) rest[p.id] = r;
+  });
+  return rest;
+}
+
+function lessKey_(a, b) {
+  for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i];
+  return false;
+}
+
+/**
+ * 합계용 기록 목록: 차액이 있는 정산된 결제를 차액만큼의 소비 기록(사본)으로 바꾼다. 기록은 고치지 않는다.
+ * 사본은 category_id가 비어 화면 규칙으로 카테고리를 정하고 rest_of에 원래 금액이 있다.
+ */
+function withSettleRests_(txs) {
+  var rest = settleRests_(txs);
+  if (!Object.keys(rest).length) return txs;
+  return txs.map(function (t) {
+    if (!rest[t.id]) return t;
+    var o = {};
+    Object.keys(t).forEach(function (k) { o[k] = t[k]; });
+    o.amount = rest[t.id];
+    o.category_id = '';
+    o.rest_of = Number(t.amount) || 0;
+    return o;
+  });
+}
+
 /** 「정산」을 쓸 수 있는 종류. */
 function settleKind_(kind) {
   return kind === 'DEPOSIT' || kind === 'PAYMENT';
@@ -440,6 +500,7 @@ function settleKind_(kind) {
  * claudeIds는 예전 호출과 맞추려고 받기만 한다.
  */
 function spendSummary_(txs, nowMs, claudeIds) {
+  txs = withSettleRests_(txs); // 정산 차액은 소비 (FR-R45)
   var p = kstParts_(nowMs);
   var dayStart = Date.UTC(p.y, p.mo - 1, p.d) - KST_OFFSET_MS_;
   var dow = new Date(dayStart + KST_OFFSET_MS_).getUTCDay(); // 0 = 일요일

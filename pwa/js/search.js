@@ -21,7 +21,12 @@ function hay(t) {
   return norm(t.merchant) + '\n' + norm(t.reason) + '\n' + norm(memo);
 }
 
-const isSpend = (t) => !t.deleted && (t.kind === 'PAYMENT' || t.kind === 'REFUND');
+// 서버 isSpend_와 같은 기준: 정산된 결제는 빼고 서버가 알려 준 정산 차액(settle_rest)만 센다 (FR-R45).
+const spendOf = (t) => {
+  if (t.deleted || (t.kind !== 'PAYMENT' && t.kind !== 'REFUND')) return 0;
+  if (t.kind === 'PAYMENT' && t.category_id === '정산') return Number(t.settle_rest) || 0;
+  return Number(t.amount) || 0;
+};
 
 /** 기록 묶음에서 찾는다. 검색어는 글자로만 비교한다 (정규식으로 해석하지 않음). */
 export function searchLocal(txs, q) {
@@ -34,7 +39,7 @@ export function searchLocal(txs, q) {
     hits.push(t);
   }
   hits.sort((a, b) => String(b.occurred_at).localeCompare(String(a.occurred_at)));
-  const total = hits.reduce((s, t) => s + (isSpend(t) ? Number(t.amount) || 0 : 0), 0);
+  const total = hits.reduce((s, t) => s + spendOf(t), 0);
   return { q, count: hits.length, total, results: hits.slice(0, SHOW_MAX) };
 }
 

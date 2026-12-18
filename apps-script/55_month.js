@@ -74,15 +74,16 @@ function attachCategory_(t, o, env) {
 
 /**
  * [fromMs, toMs) 의 소비, 정산된 지출, 들어온 돈. total = max(0, 소비).
- * 소비(isSpend_)에는 정산된 결제가 없다. settled는 정산된 결제의 합으로 보여 주기만 한다 (FR-R45).
+ * 소비(isSpend_)에는 정산된 결제가 없고 정산 차액은 들어간다. settled는 정산으로 빠진 금액으로 보여 주기만 한다 (FR-R45).
  * 정산으로 표시한 입금은 들어온 돈에서 빠진다.
  */
 function rangeTotals_(all, fromMs, toMs, env) {
   var r = { spend: 0, settled: 0, income: 0, total: 0 };
-  all.forEach(function (t) {
+  withSettleRests_(all).forEach(function (t) {
     var at = Date.parse(t.occurred_at);
     if (isNaN(at) || at < fromMs || at >= toMs) return;
     var amount = Number(t.amount) || 0;
+    if (t.rest_of !== undefined) r.settled += t.rest_of - amount; // 차액은 소비, 나머지는 정산
     if (isSpend_(t)) r.spend += amount;
     else if (isSettledSpend_(t)) r.settled += amount;
     else if (t.kind === 'DEPOSIT' && !isUserSettled_(t) && !env.claudeIds[t.id]) r.income += amount;
@@ -134,20 +135,24 @@ function actionMonth_(req, ctx) {
   var byCat = {};
   var txs = [];
   var first = Infinity;
-  all.forEach(function (t) {
+  var view = withSettleRests_(all); // 같은 순서. 정산 차액은 차액만큼의 소비 (FR-R45)
+  all.forEach(function (t, i) {
     var at = Date.parse(t.occurred_at);
     if (isNaN(at)) return;
     if (at < first) first = at;
-    var amount = Number(t.amount) || 0;
-    if (at >= prevStart && at < startMs && isSpend_(t)) prevDays[Math.floor((at - prevStart) / DAY_MS_)] += amount;
+    var e = view[i];
+    var amount = Number(e.amount) || 0;
+    if (at >= prevStart && at < startMs && isSpend_(e)) prevDays[Math.floor((at - prevStart) / DAY_MS_)] += amount;
     if (at < startMs || at >= endMs) return;
     var day = days[Math.floor((at - startMs) / DAY_MS_)];
     var o = {};
     Object.keys(t).forEach(function (k) { o[k] = t[k]; });
-    if (isSpend_(t)) {
+    if (isSpend_(e)) {
       day.out += amount;
-      if (t.kind === 'PAYMENT' && amount > bigMin) day.big = true;
-      attachCategory_(t, o, env).forEach(function (p) { byCat[p.cat] = (byCat[p.cat] || 0) + p.amount; });
+      if (t.kind === 'PAYMENT' && e === t && amount > bigMin) day.big = true;
+      var parts = attachCategory_(e, o, env);
+      parts.forEach(function (p) { byCat[p.cat] = (byCat[p.cat] || 0) + p.amount; });
+      if (e !== t) { o.settle_rest = amount; o.split = parts; } // 분석 목록에 차액과 「전체」가 보인다
     } else if (t.kind === 'DEPOSIT' && !isUserSettled_(t) && !env.claudeIds[t.id]) {
       day['in'] += amount;
     }
@@ -201,18 +206,25 @@ function actionSearch_(req, ctx) {
   if (typeof req.q !== 'string') return fail_('bad_q');
   var q = searchNorm_(req.q);
   if (!q || req.q.length > SEARCH_Q_MAX_) return fail_('bad_q');
-  var hits = ctx.repo.allTransactions().filter(function (t) {
-    return !t.deleted && searchHay_(t).indexOf(q) >= 0;
+  var all = ctx.repo.allTransactions().filter(function (t) { return !t.deleted; });
+  var hits = all.filter(function (t) {
+    return searchHay_(t).indexOf(q) >= 0;
   }).sort(byOccurredDesc_);
   var total = 0;
-  hits.forEach(function (t) { if (isSpend_(t)) total += Number(t.amount) || 0; });
+  var rest = {};
+  withSettleRests_(all).forEach(function (t) { if (t.rest_of !== undefined) rest[t.id] = t; });
+  hits.forEach(function (t) { var e = rest[t.id] || t; if (isSpend_(e)) total += Number(e.amount) || 0; });
   var shown = hits.slice(0, SEARCH_SHOW_);
   var env = shown.length ? reportEnv_(ctx.repo) : null;
   // 기록 줄이 홈과 같은 카테고리를 보이게 화면 카테고리를 붙인다 (FR-L17, FR-R38).
   var results = shown.map(function (t) {
     var o = {};
     Object.keys(t).forEach(function (k) { o[k] = t[k]; });
-    if (isSpend_(t)) attachCategory_(t, o, env);
+    var e = rest[t.id] || t;
+    if (isSpend_(e)) {
+      var parts = attachCategory_(e, o, env);
+      if (e !== t) { o.settle_rest = e.amount; o.split = parts; }
+    }
     return o;
   });
   return { ok: true, q: req.q, count: hits.length, total: total, results: results };

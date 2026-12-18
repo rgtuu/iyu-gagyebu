@@ -232,6 +232,6 @@ test('띄운 뒤 서버에 무엇을 띄웠는지 알린다 (push_ack)', async (
   const sw = makeSw({ ok: true, note: { id: 'N2', text: '밤사이 작성이 필요한 지출이 1건 있습니다.', url: '#/r/AB12?chain=1' } });
   await sw.fire('push', { data: { text: () => JSON.stringify({ v: 1, id: 'N1', t: '알림이 켜졌습니다.', u: '#/' }) } });
   await sw.fire('push', {});
-  assert.deepEqual(sw.calls.acks.map((a) => [a.path, a.note_id, a.ver, a.token]), [['enc', 'N1', 'v56', 't'], ['fetch', 'N2', 'v56', 't']]);
+  assert.deepEqual(sw.calls.acks.map((a) => [a.path, a.note_id, a.ver, a.token]), [['enc', 'N1', 'v57', 't'], ['fetch', 'N2', 'v57', 't']]);
   assert.equal(sw.shown.length, 2);
 });
