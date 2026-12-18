@@ -42,6 +42,35 @@ function toUnsignedBytes_(bytes) {
 function toSignedBytes_(bytes) {
   return bytes.map(function (b) { return b > 127 ? b - 256 : b; });
 }
+/**
+ * 실제로 나갈 요청을 UrlFetchApp.getRequest로 받아 본문이 보낸 바이트와 같은지 본다 (보내지는 않음, 2026-12-18).
+ * push_log에 남겨 Apps Script가 본문이나 Content-Encoding을 바꾸는지 가린다.
+ * arr: v15처럼 바이트 배열을 그대로 넘겼다면 어떻게 나갔을지 (그때 보낸 알림이 깨졌는지 가리려고).
+ */
+function wireCheck_(url, o, want) {
+  var out = wireOf_(url, o, want);
+  var o2 = {};
+  Object.keys(o).forEach(function (k) { o2[k] = o[k]; });
+  o2.payload = toSignedBytes_(want);
+  out.arr = wireOf_(url, o2, want);
+  delete out.arr.ce; delete out.arr.ct;
+  return out;
+}
+function wireOf_(url, o, want) {
+  try {
+    var rq = UrlFetchApp.getRequest(url, o);
+    var p = rq.payload;
+    var got = typeof p === 'string' ? p.split('').map(function (c) { return c.charCodeAt(0) & 255; })
+      : (p && typeof p.length === 'number') ? toUnsignedBytes_(Array.prototype.slice.call(p)) : null;
+    var same = !!got && got.length === want.length && got.every(function (b, i) { return b === want[i]; });
+    var h = rq.headers || {};
+    var ce = '';
+    Object.keys(h).forEach(function (k) { if (k.toLowerCase() === 'content-encoding') ce = String(h[k]); });
+    return { type: typeof p, len: got ? got.length : -1, same: same, ce: ce, ct: String(rq.contentType || '') };
+  } catch (e) {
+    return { error: String(e && e.message || e).slice(0, 80) };
+  }
+}
 function sha256Bytes_(bytes) {
   return toUnsignedBytes_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, toSignedBytes_(bytes)));
 }
@@ -238,10 +267,18 @@ function buildCtx_() {
         if (k.toLowerCase() === 'content-type') o.contentType = opts.headers[k]; else headers[k] = opts.headers[k];
       });
       o.headers = headers;
-      // 암호화한 푸시 본문은 바이트 배열 (Apps Script는 -128~127로 받는다).
-      o.payload = Array.isArray(opts.payload) ? toSignedBytes_(opts.payload) : opts.payload;
+      var wire = null;
+      if (Array.isArray(opts.payload)) {
+        // 암호화한 푸시 본문: 바이트 그대로 가도록 Blob으로 넘긴다 (Apps Script 바이트는 -128~127).
+        o.payload = Utilities.newBlob(toSignedBytes_(opts.payload), o.contentType || 'application/octet-stream');
+        wire = wireCheck_(url, o, opts.payload);
+      } else {
+        o.payload = opts.payload;
+      }
       var res = UrlFetchApp.fetch(url, o);
-      return { code: res.getResponseCode(), body: res.getContentText() };
+      var out = { code: res.getResponseCode(), body: res.getContentText() };
+      if (wire) out.wire = wire;
+      return out;
     },
     started: started, // push_log의 ingest_ms
     afterJobs: [],

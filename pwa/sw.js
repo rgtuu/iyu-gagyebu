@@ -1,9 +1,9 @@
 // 서비스 워커: 앱 파일만 저장해 두고 오프라인에서도 화면이 열리게 한다.
 // 저장소 API 응답은 저장하지 않는다 (기록의 원본은 언제나 서버).
-// 푸시: 서버는 내용 없는 푸시를 보낸다. 깨어나면 기본 문구로 바로 띄우고, push_note로 문구와 열 주소를 받아 채운다.
+// 푸시: 서버가 문구를 암호화해 담아 보내면 바로 띄우고, 내용이 없으면 push_note로 문구와 열 주소를 받아 띄운다.
 // 파일을 고치면 VERSION을 올린다.
 
-const VERSION = 'v53';
+const VERSION = 'v54';
 const CACHE = 'iyu-gagyebu-' + VERSION;
 const FILES = [
   './', './index.html', './app.css', './manifest.webmanifest',
@@ -25,8 +25,25 @@ const FILES = [
   './img/emoji/toss/u1F50D.svg', // 홈 검색 돋보기 (FR-L17)
 ];
 
+// 푸시를 처리하는 중인 이전 워커가 있으면 끝날 때까지(최대 20초) 기다렸다가 넘겨받는다.
+// 12-18 11:36 v53으로 바뀌는 순간에 온 시험 알림이 문구만 받아 가고 뜨지 않았다 (이전 워커가 띄우기 전에 바뀐 것으로 봄).
+const BUSY_KEY = './__gb_busy__';
+const BUSY_MS = 20000;
+
+async function waitPushIdle() {
+  const c = await caches.open('gb-config');
+  for (let i = 0; i < BUSY_MS / 300; i++) {
+    const r = await c.match(BUSY_KEY);
+    const v = r ? await r.json().catch(() => null) : null;
+    if (!v || !(Date.now() - Number(v.at) < BUSY_MS)) return;
+    await new Promise((res) => setTimeout(res, 300));
+  }
+}
+
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))
+    .then(() => waitPushIdle().catch(() => null))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -169,12 +186,35 @@ async function onPush(e) {
   ]);
   clearTimeout(timer);
   const ok = note && typeof note.text === 'string' && note.text;
-  await putNoteUrl(id, safeUrl(ok ? note.url : FALLBACK.url));
-  await showNote(ok ? note.text : FALLBACK.text, id);
+  const url = safeUrl(ok ? note.url : FALLBACK.url);
+  // 주소는 알림 데이터에도 담는다. 저장이 실패해도 알림은 띄운다.
+  await putNoteUrl(id, url).catch(() => null);
+  await showNote(ok ? note.text : FALLBACK.text, id, url);
+}
+
+async function setBusy(on) {
+  try {
+    const c = await caches.open(CONFIG_CACHE);
+    if (on) await c.put(BUSY_KEY, new Response(JSON.stringify({ at: Date.now() })));
+    else await c.delete(BUSY_KEY);
+  } catch (err) { /* 표시를 못 해도 알림은 띄운다 */ }
+}
+
+// 푸시를 받으면 무슨 일이 있어도 알림 하나는 띄운다 (iPhone은 띄우지 않은 푸시가 이어지면 구독을 끊는다).
+async function handlePush(e) {
+  await setBusy(true);
+  try {
+    await onPush(e);
+  } catch (err) {
+    const id = 'x' + Date.now().toString(36);
+    await self.registration.showNotification(FALLBACK.text, { icon: './icons/icon-192.png', tag: 'gb-' + id, data: { id, url: FALLBACK.url } }).catch(() => null);
+  } finally {
+    await setBusy(false);
+  }
 }
 
 self.addEventListener('push', (e) => {
-  e.waitUntil(onPush(e).catch(() => null));
+  e.waitUntil(handlePush(e));
 });
 
 /** 누른 알림의 주소. 주소를 받아 오기 전에 눌렀으면 잠깐 기다린다. */

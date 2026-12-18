@@ -14,8 +14,10 @@ function makeSw(noteResponse, opts = {}) {
     async put(k, res) { store.set(new URL(k, 'https://x.test/app/').href, await res.text()); },
     async match(k) { const v = store.get(new URL(k, 'https://x.test/app/').href); return v == null ? undefined : { json: async () => JSON.parse(v) }; },
     async keys() { return [...store.keys()].map((url) => ({ url })); },
-    async delete(u) { return store.delete(u); },
+    async delete(u) { return store.delete(new URL(u, 'https://x.test/app/').href); },
+    async addAll() {},
   };
+  if (opts.failPut) { const put = cache.put; cache.put = async (k, res) => { if (String(k).includes(opts.failPut)) throw new Error('quota'); return put(k, res); }; }
   store.set('https://x.test/app/__gb_config__', JSON.stringify({ url: 'https://srv.test/exec', token: 't' }));
   const shown = []; const closed = []; const listeners = {}; const opened = []; const posted = [];
   let fetchGate = opts.fetchGate || Promise.resolve();
@@ -29,7 +31,7 @@ function makeSw(noteResponse, opts = {}) {
       async getNotifications({ tag }) { return shown.filter((n) => n.tag === tag && !n.closed).map((n) => ({ close() { n.closed = true; closed.push(n.text); } })); },
     },
     clients: { async matchAll() { return opts.win ? [{ focus: async () => {}, postMessage: (m) => posted.push(m) }] : []; }, async openWindow(u) { opened.push(u); }, claim() {} },
-    skipWaiting() {},
+    skipWaiting() { calls.skipped = (calls.skipped || 0) + 1; },
   };
   const ctx = {
     self, caches: { open: async () => cache, keys: async () => [], delete: async () => true },
@@ -174,4 +176,40 @@ test('담겨 온 열 주소가 앱 밖이면 첫 화면을 연다', async () => 
   await sw.fire('push', { data: { json: () => ({ v: 1, t: '작성이 필요한 지출이 있습니다.', u: 'https://evil.test/' }) } });
   await sw.fire('notificationclick', { notification: { close() {}, data: sw.shown[0].data } });
   assert.deepEqual(sw.opened, ['https://x.test/app/#/']);
+});
+
+test('알림 주소 저장이 실패해도 알림은 띄운다', async () => {
+  const sw = makeSw({ ok: true, note: { text: '밤사이 작성이 필요한 지출이 1건 있습니다.', url: '#/r/AB12?chain=1' } }, { failPut: '__gb_note__' });
+  await sw.fire('push', {});
+  assert.equal(sw.shown.length, 1);
+  assert.equal(sw.shown[0].text, '밤사이 작성이 필요한 지출이 1건 있습니다.');
+  await sw.fire('notificationclick', { notification: { close() {}, data: sw.shown[0].data } });
+  assert.deepEqual(sw.opened, ['https://x.test/app/#/r/AB12?chain=1']);
+});
+
+test('푸시를 처리하는 동안 표시를 남기고, 끝나면 지운다', async () => {
+  let open; const gate = new Promise((r) => { open = r; });
+  const sw = makeSw({ ok: true, note: { text: '알림이 켜졌습니다.', url: '#/' } }, { fetchGate: gate });
+  const done = sw.fire('push', {});
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(sw.store.has('https://x.test/app/__gb_busy__'), '처리 중');
+  open(); await done;
+  assert.equal(sw.store.has('https://x.test/app/__gb_busy__'), false);
+  assert.equal(sw.shown.length, 1);
+});
+
+test('새 워커는 이전 워커가 푸시를 처리하는 동안 넘겨받지 않는다 (12-18 11:36 시험 알림)', async () => {
+  const sw = makeSw(null);
+  sw.store.set('https://x.test/app/__gb_busy__', JSON.stringify({ at: Date.now() }));
+  const done = sw.fire('install', {});
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(sw.calls.skipped, undefined, '처리 중에는 기다림');
+  sw.store.delete('https://x.test/app/__gb_busy__');
+  await done;
+  assert.equal(sw.calls.skipped, 1);
+  // 오래된 표시(20초 넘음)는 무시
+  const sw2 = makeSw(null);
+  sw2.store.set('https://x.test/app/__gb_busy__', JSON.stringify({ at: Date.now() - 60000 }));
+  await sw2.fire('install', {});
+  assert.equal(sw2.calls.skipped, 1);
 });

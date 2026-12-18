@@ -380,6 +380,7 @@ function pushSendSub_(ctx, s, info) {
   var res = pushSendOnce_(ctx, s.endpoint, body);
   if (pushRetryable_(res.code)) { res = pushSendOnce_(ctx, s.endpoint, body); tries++; }
   var enc = !!body;
+  var wire = res.wire || null; // 암호화 본문이 그대로 나갔는지 (90_gas_main.js wireCheck_)
   // 0: Apps Script가 바이트 본문이나 헤더를 받지 않아 예외가 난 경우도 여기로 (본문 없이는 지금까지 늘 됐다).
   if (body && (pushEncRejected_(res.code) || res.code === 0)) {
     encError = 'rejected ' + res.code + ': ' + String(res.body || '').slice(0, 60);
@@ -388,7 +389,7 @@ function pushSendSub_(ctx, s, info) {
     tries++;
     if (pushRetryable_(res.code)) { res = pushSendOnce_(ctx, s.endpoint, null); tries++; }
   }
-  return { res: res, tries: tries, enc: enc, enc_ms: encMs, enc_error: encError };
+  return { res: res, tries: tries, enc: enc, enc_ms: encMs, enc_error: encError, wire: wire };
 }
 
 /** 답을 못 받았거나(0) 429, 5xx면 한 번 더 보낸다. */
@@ -418,7 +419,7 @@ function sendPushAll_(ctx, insideLock, info) {
     var res = r.res;
     if (res.code === 404 || res.code === 410) gone[s.endpoint] = true;
     if (r.enc_ms !== null) encMs = Math.max(encMs || 0, r.enc_ms);
-    results.push({ host: /^https:\/\/([^\/]+)/.exec(s.endpoint)[1], status: res.code, body: String(res.body || '').slice(0, 200), tries: r.tries, enc: r.enc, enc_error: r.enc_error });
+    results.push({ host: /^https:\/\/([^\/]+)/.exec(s.endpoint)[1], status: res.code, body: String(res.body || '').slice(0, 200), tries: r.tries, enc: r.enc, enc_error: r.enc_error, wire: r.wire });
   });
   var entry = {
     at: kstIso_(ctx.now(), true),
@@ -428,6 +429,7 @@ function sendPushAll_(ctx, insideLock, info) {
     sent: results.map(function (r) {
       var o = { host: r.host, status: r.status, tries: r.tries, enc: r.enc };
       if (r.enc_error) o.enc_error = r.enc_error;
+      if (r.wire) o.wire = r.wire;
       if (r.status < 200 || r.status >= 300) o.reason = r.body.slice(0, 80);
       return o;
     }),
